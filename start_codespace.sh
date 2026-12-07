@@ -22,40 +22,73 @@ if ! grep -q "^TELEGRAM_BOT_TOKEN=" .env || grep -q "^TELEGRAM_BOT_TOKEN=$" .env
     fi
 fi
 
-# 3. Скачиваем русский голос Piper, если еще не скачан
+# 3. Автоматическое определение URL в GitHub Codespaces и настройка Telegram Mini App
+APP_URL=""
+if [ -n "$CODESPACE_NAME" ]; then
+    PORT_DOMAIN="${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}"
+    APP_URL="https://${CODESPACE_NAME}-8000.${PORT_DOMAIN}"
+    echo "🌐 Определён публичный адрес Codespaces: $APP_URL"
+
+    # Делаем порт 8000 публичным, чтобы Telegram Mini App мог его открыть без авторизации
+    if command -v gh >/dev/null 2>&1; then
+        echo "🔓 Открываю публичный доступ к порту 8000 для Telegram Mini App..."
+        gh codespace ports visibility 8000:public -c "$CODESPACE_NAME" 2>/dev/null || true
+    fi
+
+    # Сохраняем в .env
+    if ! grep -q "^WEBAPP_URL=" .env; then
+        echo "WEBAPP_URL=$APP_URL" >> .env
+    else
+        sed -i "s|^WEBAPP_URL=.*|WEBAPP_URL=$APP_URL|" .env
+    fi
+fi
+
+# 4. Скачиваем естественный русский голос Piper (Dmitri), если еще не скачан
 VOICE_DIR="./data/voices"
 mkdir -p "$VOICE_DIR"
 if [ ! -f "$VOICE_DIR/ru_RU-dmitri-medium.onnx" ]; then
     echo "Загрузка естественного русского голоса Piper (Dmitri)..."
     curl -L "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx" -o "$VOICE_DIR/ru_RU-dmitri-medium.onnx" --silent --show-error
     curl -L "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx.json" -o "$VOICE_DIR/ru_RU-dmitri-medium.onnx.json" --silent --show-error
-    if ! grep -q "PIPER_VOICE_MODEL" .env; then
+    if ! grep -q "^PIPER_VOICE_MODEL=" .env; then
         echo "PIPER_VOICE_MODEL=/data/voices/ru_RU-dmitri-medium.onnx" >> .env
     fi
     echo "Голос успешно скачан!"
 fi
 
-# 4. Создаем каталог для живых B-Roll видеофонов
+# 5. Каталог для живых B-Roll видеофонов
 BROLL_DIR="./data/broll"
 mkdir -p "$BROLL_DIR"
 
-# 5. Запуск контейнеров с пересборкой
+# 6. Запуск контейнеров с пересборкой
 echo "Собираю и запускаю ClipLab Web UI и Telegram Bot 24/7..."
 docker compose --profile bot up -d --build
 
+# 7. Настройка меню Telegram бота для мгновенного запуска Mini App
+BOT_TOKEN=$(grep "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- | tr -d ' \r\n' || true)
+if [ -n "$APP_URL" ] && [ -n "$BOT_TOKEN" ]; then
+    echo "📱 Привязываю Mini App к кнопке меню Telegram бота..."
+    curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/setChatMenuButton" \
+        -H "Content-Type: application/json" \
+        -d "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"🚀 ClipLab App\",\"web_app\":{\"url\":\"${APP_URL}\"}}}" > /dev/null 2>&1 || true
+fi
+
 echo ""
-echo "======================================================"
-echo "🎉 Готово! ClipLab запущен в облаке GitHub Codespaces!"
+echo "=========================================================================="
+echo "🎉 ClipLab AI УСПЕШНО ЗАПУЩЕН И ГОТОВ К РАБОТЕ!"
+echo "=========================================================================="
+if [ -n "$APP_URL" ]; then
+    echo ""
+    echo "🌐 ВЕБ-ПРИЛОЖЕНИЕ В БРАУЗЕРЕ:"
+    echo "   👉 $APP_URL"
+    echo ""
+    echo "📱 TELEGRAM MINI APP:"
+    echo "   Откройте вашего бота в Telegram и нажмите кнопку «🚀 ClipLab App»"
+    echo "   (слева от строки ввода сообщения) или отправьте команду /app"
+fi
 echo ""
-echo "🎥 1. КАК ДЕЛАТЬ ВИДЕО С НАСТОЯЩИМИ ЖИВЫМИ ЛЮДЬМИ:"
-echo "   Отправьте боту любую ссылку на YouTube (подкаст, стрим, шоу, интервью)."
-echo "   ClipLab скачает видео, нарежет живые моменты 9:16 с субтитрами!"
-echo ""
-echo "🎬 2. КАК ДЕЛАТЬ ИСТОРИИ С ЖИВЫМ B-ROLL ВИДЕОФОНОМ:"
-echo "   Закиньте любые видео (геймплей, природа, таймлапс) в папку data/broll/"
-echo "   И отправьте боту: /story тема истории"
-echo ""
-echo "🎙 3. ГОЛОС:"
-echo "   В Codespaces активирован студийный нейроголос Microsoft Edge (Dmitry Neural)."
-echo "   Звучит как настоящий профессиональный диктор!"
-echo "======================================================"
+echo "💡 КАК СОЗДАВАТЬ ВИДЕО И ЗАРАБАТЫВАТЬ:"
+echo "   1. Нарезка YouTube: отправьте боту ссылку на любое шоу, стрим или подкаст."
+echo "   2. Story Studio: отправьте боту /story тема истории (например: /story выживание в тайге)."
+echo "   3. Монетизация: получайте готовые видео с заголовком и SEO-тегами для Shorts/TikTok!"
+echo "=========================================================================="
