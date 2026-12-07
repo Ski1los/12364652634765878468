@@ -11,7 +11,10 @@ if [ ! -f .env ]; then
 fi
 
 RAW_TOKEN=$(grep -E "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- || true)
-BOT_TOKEN=$(echo "$RAW_TOKEN" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g')
+BOT_TOKEN=$(echo "$RAW_TOKEN" | grep -oE '[0-9]{8,12}:[A-Za-z0-9_-]{25,45}' | head -n 1 || true)
+if [ -z "$BOT_TOKEN" ]; then
+    BOT_TOKEN=$(echo "$RAW_TOKEN" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g' | cut -d '=' -f1)
+fi
 
 if [ -z "$BOT_TOKEN" ] || [[ "$BOT_TOKEN" == *"123456789:ABC"* ]]; then
     echo "❌ ОШИБКА: TELEGRAM_BOT_TOKEN не задан в .env файле!"

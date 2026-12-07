@@ -11,7 +11,10 @@ fi
 
 # 2. Проверяем наличие и валидность токена Telegram бота
 RAW_TOKEN=$(grep -E "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- || true)
-BOT_TOKEN=$(echo "$RAW_TOKEN" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g')
+BOT_TOKEN=$(echo "$RAW_TOKEN" | grep -oE '[0-9]{8,12}:[A-Za-z0-9_-]{25,45}' | head -n 1 || true)
+if [ -z "$BOT_TOKEN" ]; then
+    BOT_TOKEN=$(echo "$RAW_TOKEN" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g' | cut -d '=' -f1)
+fi
 
 if [ -z "$BOT_TOKEN" ] || [[ "$BOT_TOKEN" == *"123456789:ABC"* ]]; then
     echo ""
@@ -22,7 +25,7 @@ if [ -z "$BOT_TOKEN" ] || [[ "$BOT_TOKEN" == *"123456789:ABC"* ]]; then
     echo "Если вы уже создали бота, вставьте полученный токен."
     echo ""
     read -p "👉 Вставьте токен вашего Telegram бота (или Enter, чтобы пропустить): " user_token
-    user_token=$(echo "$user_token" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g')
+    user_token=$(echo "$user_token" | grep -oE '[0-9]{8,12}:[A-Za-z0-9_-]{25,45}' | head -n 1 || echo "$user_token" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g' | cut -d '=' -f1)
     if [ -n "$user_token" ]; then
         BOT_TOKEN="$user_token"
         if grep -q "^TELEGRAM_BOT_TOKEN=" .env; then

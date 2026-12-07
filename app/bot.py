@@ -18,6 +18,7 @@ import html
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 import time
@@ -32,11 +33,14 @@ def esc(value: Any) -> str:
 
 def clean_token(token: str) -> str:
     token = (token or "").strip().strip("\"'")
+    m = re.search(r"(\d{8,12}:[A-Za-z0-9_-]{25,45})", token)
+    if m:
+        return m.group(1)
     if "api.telegram.org" in token:
         token = token.split("/bot")[-1].split("/")[0]
     if token.lower().startswith("bot") and ":" in token[3:]:
         token = token[3:]
-    return token.strip()
+    return token.split("=")[0].strip()
 
 
 class UserStore:
