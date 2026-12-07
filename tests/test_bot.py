@@ -42,3 +42,19 @@ def test_telegram_bot_message_routing(monkeypatch, tmp_path: Path):
     sent.clear()
     bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "/balance"})
     assert any("бесплатный безлимит" in (call[1] or {}).get("text", "") for call in sent)
+
+    # /app without url
+    sent.clear()
+    bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "/app"})
+    assert any("Приложение ClipLab WebApp" in (call[1] or {}).get("text", "") for call in sent)
+
+    # /setapp
+    sent.clear()
+    bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "/setapp https://my-app.github.dev"})
+    assert bot.webapp_url == "https://my-app.github.dev"
+    assert any("успешно установлена" in (call[1] or {}).get("text", "") for call in sent)
+
+    # /app with url
+    sent.clear()
+    bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "/app"})
+    assert any("ClipLab Telegram Mini App" in (call[1] or {}).get("text", "") for call in sent)

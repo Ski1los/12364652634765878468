@@ -37,6 +37,37 @@ let activeLibFilter = 'all';
 let pollTimer = null;
 let config = null;
 
+// --- Telegram Mini App Integration -----------------------------------------
+const tg = window.Telegram?.WebApp;
+if (tg) {
+  try {
+    tg.ready();
+    tg.expand();
+    if (tg.setHeaderColor) tg.setHeaderColor('#090b10');
+    if (tg.setBackgroundColor) tg.setBackgroundColor('#090b10');
+    if (tg.initDataUnsafe?.user?.first_name) {
+      const userGreet = document.querySelector('.local-status span');
+      if (userGreet) {
+        userGreet.textContent = `Telegram: ${tg.initDataUnsafe.user.first_name}`;
+      }
+    }
+  } catch (err) {
+    console.debug('Telegram WebApp init error:', err);
+  }
+}
+
+function tgHaptic(type = 'medium') {
+  try {
+    if (tg?.HapticFeedback) {
+      if (type === 'success' || type === 'error' || type === 'warning') {
+        tg.HapticFeedback.notificationOccurred(type);
+      } else {
+        tg.HapticFeedback.impactOccurred(type);
+      }
+    }
+  } catch (_) {}
+}
+
 // --- Theme handling --------------------------------------------------------
 
 function initTheme() {
@@ -517,6 +548,7 @@ if (recutForm) {
 
 form.addEventListener('submit', async event => {
   event.preventDefault(); hideError(errorBox);
+  tgHaptic('medium');
   const minSeconds = Number(document.querySelector('#min-seconds').value);
   const maxSeconds = Number(document.querySelector('#max-seconds').value);
   if (maxSeconds <= minSeconds) return showError(errorBox, 'Максимальная длительность должна быть больше минимальной.');
@@ -536,12 +568,14 @@ form.addEventListener('submit', async event => {
     const data = await response.json(); if (!response.ok) throw new Error(apiError(data));
     form.reset(); document.querySelector('#clip-count').value = '3'; document.querySelector('#render-height').value = '720';
     jobs.unshift(data); render(); document.querySelector('.jobs-section').scrollIntoView({ behavior:'smooth', block:'start' }); await refresh();
-  } catch (error) { showError(errorBox, error.message || 'Не удалось создать задачу.'); }
+    tgHaptic('success');
+  } catch (error) { tgHaptic('error'); showError(errorBox, error.message || 'Не удалось создать задачу.'); }
   finally { submitButton.disabled = false; submitButton.querySelector('span').textContent = 'Найти моменты'; }
 });
 
 storyForm.addEventListener('submit', async event => {
   event.preventDefault(); hideError(storyError);
+  tgHaptic('medium');
   const musicSelect = document.querySelector('#story-music');
   const payload = {
     topic: document.querySelector('#story-topic').value.trim(),
@@ -560,12 +594,14 @@ storyForm.addEventListener('submit', async event => {
     const data = await response.json(); if (!response.ok) throw new Error(apiError(data));
     storyForm.reset(); document.querySelector('#story-duration').value = '45'; document.querySelector('#story-height').value = '720';
     jobs.unshift(data); render(); document.querySelector('.jobs-section').scrollIntoView({ behavior:'smooth', block:'start' }); await refresh();
-  } catch (error) { showError(storyError, error.message || 'Не удалось собрать Story Reel.'); }
+    tgHaptic('success');
+  } catch (error) { tgHaptic('error'); showError(storyError, error.message || 'Не удалось собрать Story Reel.'); }
   finally { storySubmit.disabled = false; storySubmit.querySelector('span').textContent = 'Собрать Story Reel'; }
 });
 
 planForm.addEventListener('submit', async event => {
   event.preventDefault(); hideError(planError);
+  tgHaptic('medium');
   if (config && !config.plan_ready) return showError(planError, 'Для Creator Plan настройте локальную Ollama или явно подтверждённый cloud endpoint. Story Studio при этом может работать на локальном шаблоне.');
   const platforms = [...document.querySelectorAll('[name="plan-platform"]:checked')].map(input => input.value);
   if (!platforms.length) return showError(planError, 'Выберите хотя бы одну площадку.');
@@ -584,7 +620,8 @@ planForm.addEventListener('submit', async event => {
     const data = await response.json(); if (!response.ok) throw new Error(apiError(data));
     planForm.reset(); document.querySelectorAll('[name="plan-platform"]').forEach(input => input.checked = true);
     jobs.unshift(data); render(); document.querySelector('.jobs-section').scrollIntoView({ behavior:'smooth', block:'start' }); await refresh();
-  } catch (error) { showError(planError, error.message || 'Не удалось собрать контент-план.'); }
+    tgHaptic('success');
+  } catch (error) { tgHaptic('error'); showError(planError, error.message || 'Не удалось собрать контент-план.'); }
   finally { planSubmit.disabled = false; planSubmit.querySelector('span').textContent = 'Собрать план на неделю'; }
 });
 

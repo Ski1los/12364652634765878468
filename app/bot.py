@@ -105,8 +105,26 @@ class TelegramBot:
         free_mode_env = os.getenv("FREE_MODE", "1").strip().lower()
         self.free_mode = free_mode_env not in ("0", "false", "no")
 
+        self.webapp_url = (os.getenv("WEBAPP_URL") or os.getenv("PUBLIC_URL") or os.getenv("CLIPLAB_PUBLIC_URL") or "").strip()
+
         db_file = (data_dir or Path(os.getenv("DATA_DIR", "./data"))) / "bot_users.db"
         self.users = UserStore(db_file)
+
+    def setup_bot_commands_and_menu(self) -> None:
+        if self.webapp_url:
+            try:
+                self.call_tg(
+                    "setChatMenuButton",
+                    data={
+                        "menu_button": json.dumps({
+                            "type": "web_app",
+                            "text": "ClipLab App",
+                            "web_app": {"url": self.webapp_url},
+                        })
+                    },
+                )
+            except Exception as e:
+                print(f"[MenuButton Setup] {e}", file=sys.stderr)
 
     def call_tg(self, method: str, data: dict[str, Any] | None = None, files: dict[str, Any] | None = None) -> dict[str, Any]:
         url = f"{self.base_url}/{method}"
@@ -174,17 +192,42 @@ class TelegramBot:
             f"<b>👋 Привет, {esc(first_name or 'создатель')}!</b>\n\n"
             "Я <b>ClipLab Online AI</b> — полностью <b>бесплатный и безлимитный</b> комбайн для создания Shorts, Reels и TikTok:\n\n"
             "• <b>Нарезка длинных видео:</b> отправьте ссылку на YouTube или Twitch — нарежу вирусные моменты с динамическими субтитрами.\n"
-            "• <b>Story Studio:</b> напишите <code>/story тема</code> — придумаю историю, озвучу и сделаю анимированный ролик с переходами.\n\n"
+            "• <b>Story Studio:</b> напишите <code>/story тема</code> — придумаю историю, озвучу и сделаю анимированный ролик с переходами.\n"
+            "• <b>Mini App:</b> откройте веб-приложение прямо внутри Telegram для точной подрезки и предпросмотра!\n\n"
             "✨ <b>Всё бесплатно и без ограничений!</b> Никаких подписок, рекламы и оплат — генерируйте сколько угодно роликов."
         )
+        keyboard = []
+        if self.webapp_url:
+            keyboard.append([{"text": "🚀 Открыть приложение ClipLab", "web_app": {"url": self.webapp_url}}])
+        keyboard.append([{"text": "✦ Создать Story Reel"}, {"text": "📚 Библиотека"}])
+        keyboard.append([{"text": "ℹ Помощь"}])
         markup = {
-            "keyboard": [
-                [{"text": "✦ Создать Story Reel"}, {"text": "📚 Библиотека"}],
-                [{"text": "ℹ Помощь"}],
-            ],
+            "keyboard": keyboard,
             "resize_keyboard": True,
         }
         self.send_message(chat_id, welcome, reply_markup=markup)
+
+    def handle_app(self, chat_id: int) -> None:
+        if self.webapp_url:
+            markup = {
+                "inline_keyboard": [
+                    [{"text": "🚀 Запустить ClipLab Mini App", "web_app": {"url": self.webapp_url}}]
+                ]
+            }
+            self.send_message(
+                chat_id,
+                "✨ <b>ClipLab Telegram Mini App</b>\n\n"
+                "Нажмите кнопку ниже, чтобы открыть полноэкранное приложение прямо в Telegram — нарезать видео, редактировать тайминги и слушать озвучку:",
+                reply_markup=markup,
+            )
+        else:
+            self.send_message(
+                chat_id,
+                "ℹ️ <b>Приложение ClipLab WebApp</b>\n\n"
+                "Чтобы привязать Mini App к боту, укажите ссылку на ваш сервер:\n"
+                "• Через переменную окружения: <code>WEBAPP_URL=https://ваш-домен</code> в <code>.env</code>\n"
+                "• Или отправьте команду: <code>/setapp https://ваш-домен</code>",
+            )
 
     def handle_balance(self, chat_id: int) -> None:
         text = (
@@ -421,6 +464,18 @@ class TelegramBot:
             self.handle_start(chat_id, username, first_name)
         elif text.startswith("/help") or text == "ℹ Помощь":
             self.handle_start(chat_id, username, first_name)
+        elif text.startswith("/app") or text == "🚀 Открыть приложение ClipLab":
+            self.handle_app(chat_id)
+        elif text.startswith("/setapp"):
+            new_url = text[len("/setapp"):].strip()
+            if self.admin_id and chat_id != self.admin_id:
+                self.send_message(chat_id, "⛔ Только администратор может менять URL приложения.")
+            elif not new_url.startswith("https://"):
+                self.send_message(chat_id, "⚠️ Telegram Mini App требует защищённую ссылку HTTPS (например: <code>/setapp https://my-app.github.dev</code>).")
+            else:
+                self.webapp_url = new_url
+                self.setup_bot_commands_and_menu()
+                self.send_message(chat_id, f"✅ Ссылка на Mini App успешно установлена: <code>{esc(new_url)}</code>\nКнопка меню обновлена!")
         elif text.startswith("/balance") or text.startswith("/profile") or text == "⭐️ Мой баланс / Оплата":
             self.handle_balance(chat_id)
         elif text.startswith("/buy10"):
@@ -454,6 +509,7 @@ class TelegramBot:
 
     def run_polling(self) -> None:
         print("[ClipLab Online Bot] Запущен в режиме Long Polling (24/7). Ожидаю запросы от пользователей...")
+        self.setup_bot_commands_and_menu()
         while True:
             try:
                 res = self.call_tg("getUpdates", data={"offset": self.offset, "timeout": 25})
