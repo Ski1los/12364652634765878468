@@ -113,35 +113,57 @@ def _local_template_script(job: dict[str, Any], log: Log) -> dict[str, Any]:
     # Local TTS reads at roughly two words per second; asking for enough words is
     # what actually makes the finished reel last as long as the user picked.
     target_words = int(duration * (2.2 if is_russian else 2.4))
+    is_survival = any(k in topic.lower() for k in [
+        "выживан", "лес", "тайг", "остров", "бункер", "апокалипсис", "дикий", "поход", "хищник",
+        "survival", "forest", "island", "wilderness", "zombie", "apocalypse", "wild"
+    ])
     if is_russian:
         kind = {"fictional": "вымышленная история", "inspiration": "вымышленная вдохновляющая история", "curiosity": "вымышленная лёгкая загадка"}.get(job.get("story_kind"), "вымышленная история")
-        scenes = [
-            {"narration": f"Однажды вечером герой подумал о теме «{topic}» и заметил маленькую деталь, которую раньше пропускал.", "on_screen_text": "Одна деталь", "visual_prompt": "Тихая абстрактная комната и луч света"},
-            {"narration": "Он не стал искать готовый ответ. Вместо этого он остановился, сделал паузу и задал себе один честный вопрос.", "on_screen_text": "Пауза", "visual_prompt": "Минималистичная карточка с мягкими формами"},
-            {"narration": "Ответ оказался не громким и не идеальным. Но он подсказал следующий спокойный шаг, который можно сделать уже сегодня.", "on_screen_text": "Следующий шаг", "visual_prompt": "Абстрактная дорога к тёплому горизонту"},
-            {"narration": "Герой записал эту мысль, чтобы не потерять её в привычной спешке. И от этого история неожиданно стала яснее.", "on_screen_text": "Записать мысль", "visual_prompt": "Лист бумаги, свет и графические тени"},
-            {"narration": "Эта короткая история вымышленная, но вопрос остаётся настоящим: какую маленькую деталь вы заметили бы в своей теме?", "on_screen_text": "А что заметили бы вы?", "visual_prompt": "Спокойная финальная карточка с мягким светом"},
-            {"narration": "Иногда перемена начинается не с громкого решения, а с внимательного взгляда на то, что уже рядом.", "on_screen_text": "Внимательный взгляд", "visual_prompt": "Абстрактные круги и тонкая линия"},
-            {"narration": "Герой улыбнулся и оставил себе время подумать. Никаких обещаний, только следующий аккуратный шаг.", "on_screen_text": "Без спешки", "visual_prompt": "Тёмный фон, акцентная линия и тёплое свечение"},
-            {"narration": "Если эта вымышленная зарисовка отозвалась, сохраните идею для себя и поделитесь своей версией в комментарии.", "on_screen_text": "Ваша версия", "visual_prompt": "Чистая карточка для мягкого диалога"},
-        ]
-        title = _as_text(f"{topic}: маленький поворот", 70, "Маленький поворот")
-        description = f"Оригинальная {kind} на тему «{topic}». Сценарий собран локально по прозрачному шаблону; проверьте его перед публикацией."
-        tags = ["#оригинальнаяистория", "#shorts", "#локальныйконтент"]
-        disclosure = "Оригинальная вымышленная история. Сценарий собран локально по шаблону; проверьте материал перед публикацией."
-        filler = "Это не совет и не обещание результата. Просто спокойная пауза, чтобы выбрать свой следующий шаг."
-        titles = [title, "Одна деталь меняет ход истории", "Маленький шаг без громких обещаний"]
+        if is_survival:
+            scenes = [
+                {"narration": f"Связь оборвалась, а компас сошел с ума. Я остался один в глухой дикой тайге, и до темноты оставалось всего два часа.", "on_screen_text": "ОДИН В ДИКОЙ ТАЙГЕ", "visual_prompt": "Густой хвойный лес, разведка местности", "action": "explore"},
+                {"narration": "Главное правило выживания — сухое укрытие до заката. Из поваленных еловых жердей и лапника я начал спешно рубить шалаш.", "on_screen_text": "ПОСТРОЙКА УКРЫТИЯ", "visual_prompt": "Рубка веток, постройка шалаша", "action": "craft"},
+                {"narration": "Мороз ударил мгновенно. С трудом выбив искру из кремня в сухой мох, я раздул крошечный огонёк в жаркий спасительный костёр.", "on_screen_text": "СПАСИТЕЛЬНЫЙ ОГОНЬ", "visual_prompt": "Жаркий ночной костер, искры в небо", "action": "campfire"},
+                {"narration": "В два часа ночи в темноте за деревьями вспыхнули желтые глаза волчьей стаи. Я выхватил пылающий факел и шагнул вперед.", "on_screen_text": "ХИЩНИКИ В ТЕМНОТЕ!", "visual_prompt": "Светящиеся глаза в чаще, пылающий факел", "action": "danger"},
+                {"narration": "Огонь защитил лагерь от клыков. На рассвете хищники отступили, и сквозь верхушки елей пробились первые лучи солнца.", "on_screen_text": "ПЕРВЫЙ РАССВЕТ", "visual_prompt": "Утренний туман, тлеющие угли", "action": "survive"},
+                {"narration": "Я подбросил сырой мох, подняв столб густого сигнального дыма. В небе раздался спасительный гул вертолета — я выжил!", "on_screen_text": "СИГНАЛ И СПАСЕНИЕ!", "visual_prompt": "Столб дыма, сигнал спасателям", "action": "triumph"},
+                {"narration": "Никогда не сдавайтесь, даже когда вокруг дикая тьма. Сохраняйте эту историю и напишите в комментариях, как вы поступили бы на моем месте.", "on_screen_text": "А ВЫ БЫ ВЫЖИЛИ?", "visual_prompt": "Призыв к диалогу о выживании", "action": "triumph"},
+                {"narration": "В дикой природе побеждает тот, кто не теряет самообладания ни на секунду. До встречи в новых испытаниях!", "on_screen_text": "ПОБЕДА ВОЛИ", "visual_prompt": "Финал истории", "action": "triumph"},
+            ]
+            title = _as_text(f"{topic}: 24 часа на грани", 70, "Выживание в тайге")
+            description = f"Захватывающая история выживания на тему «{topic}». Шалаш, огонь, схватка с ночью и спасение!"
+            tags = ["#выживание", "#тайга", "#shorts", "#приключения", "#истории"]
+            disclosure = "Оригинальная вымышленная история выживания. Создано с помощью ИИ."
+            filler = "Каждая секунда в диких условиях решает всё. Главное — сохранять ясный разум и не отпускать надежду."
+            titles = [title, "Один против дикой природы", "Ночь среди волков: как я выжил"]
+        else:
+            scenes = [
+                {"narration": f"Однажды вечером герой подумал о теме «{topic}» и заметил маленькую деталь, которую раньше пропускал.", "on_screen_text": "Одна деталь", "visual_prompt": "Тихая абстрактная комната и луч света", "action": "explore"},
+                {"narration": "Он не стал искать готовый ответ. Вместо этого он остановился, сделал паузу и задал себе один честный вопрос.", "on_screen_text": "Пауза", "visual_prompt": "Минималистичная карточка с мягкими формами", "action": "craft"},
+                {"narration": "Ответ оказался не громким и не идеальным. Но он подсказал следующий спокойный шаг, который можно сделать уже сегодня.", "on_screen_text": "Следующий шаг", "visual_prompt": "Абстрактная дорога к тёплому горизонту", "action": "campfire"},
+                {"narration": "Герой записал эту мысль, чтобы не потерять её в привычной спешке. И от этого история неожиданно стала яснее.", "on_screen_text": "Записать мысль", "visual_prompt": "Лист бумаги, свет и графические тени", "action": "danger"},
+                {"narration": "Эта короткая история вымышленная, но вопрос остаётся настоящим: какую маленькую деталь вы заметили бы в своей теме?", "on_screen_text": "А что заметили бы вы?", "visual_prompt": "Спокойная финальная карточка с мягким светом", "action": "survive"},
+                {"narration": "Иногда перемена начинается не с громкого решения, а с внимательного взгляда на то, что уже рядом.", "on_screen_text": "Внимательный взгляд", "visual_prompt": "Абстрактные круги и тонкая линия", "action": "triumph"},
+                {"narration": "Герой улыбнулся и оставил себе время подумать. Никаких обещаний, только следующий аккуратный шаг.", "on_screen_text": "Без спешки", "visual_prompt": "Тёмный фон, акцентная линия и тёплое свечение", "action": "triumph"},
+                {"narration": "Если эта вымышленная зарисовка отозвалась, сохраните идею для себя и поделитесь своей версией в комментарии.", "on_screen_text": "Ваша версия", "visual_prompt": "Чистая карточка для мягкого диалога", "action": "triumph"},
+            ]
+            title = _as_text(f"{topic}: маленький поворот", 70, "Маленький поворот")
+            description = f"Оригинальная {kind} на тему «{topic}». Сценарий собран локально по прозрачному шаблону; проверьте его перед публикацией."
+            tags = ["#оригинальнаяистория", "#shorts", "#локальныйконтент"]
+            disclosure = "Оригинальная вымышленная история. Сценарий собран локально по шаблону; проверьте материал перед публикацией."
+            filler = "Это не совет и не обещание результата. Просто спокойная пауза, чтобы выбрать свой следующий шаг."
+            titles = [title, "Одна деталь меняет ход истории", "Маленький шаг без громких обещаний"]
     else:
         kind = {"fictional": "fictional story", "inspiration": "fictional reflective story", "curiosity": "fictional light mystery"}.get(job.get("story_kind"), "fictional story")
         scenes = [
-            {"narration": f"One evening, the main character thought about {topic} and noticed a small detail that had always been there.", "on_screen_text": "One small detail", "visual_prompt": "Quiet abstract room with a beam of light"},
-            {"narration": "Instead of chasing a perfect answer, they paused, took a breath, and wrote down one honest question.", "on_screen_text": "Take a pause", "visual_prompt": "Minimal graphic card with calm shapes"},
-            {"narration": "The answer was not dramatic. It simply pointed to one thoughtful next step that could happen today.", "on_screen_text": "One next step", "visual_prompt": "Abstract path toward a warm horizon"},
-            {"narration": "They kept that thought on paper, so the rush of an ordinary day would not erase it.", "on_screen_text": "Keep the thought", "visual_prompt": "Paper, light, and editorial shadows"},
-            {"narration": "This short story is fictional, but the question is real: what small detail would you notice in your own life?", "on_screen_text": "What would you notice?", "visual_prompt": "Calm ending card with a soft glow"},
-            {"narration": "Sometimes change begins without a grand announcement. It starts with looking carefully at what is already near.", "on_screen_text": "Look carefully", "visual_prompt": "Abstract circles connected by a fine line"},
-            {"narration": "The character smiled and gave the idea more time. No promises, just one careful next step.", "on_screen_text": "No rush", "visual_prompt": "Dark background with a warm accent line"},
-            {"narration": "If this fictional sketch stayed with you, save the idea and share your own version in the comments.", "on_screen_text": "Your version", "visual_prompt": "Clean closing card inviting a gentle conversation"},
+            {"narration": f"One evening, the main character thought about {topic} and noticed a small detail that had always been there.", "on_screen_text": "One small detail", "visual_prompt": "Quiet abstract room with a beam of light", "action": "explore"},
+            {"narration": "Instead of chasing a perfect answer, they paused, took a breath, and wrote down one honest question.", "on_screen_text": "Take a pause", "visual_prompt": "Minimal graphic card with calm shapes", "action": "craft"},
+            {"narration": "The answer was not dramatic. It simply pointed to one thoughtful next step that could happen today.", "on_screen_text": "One next step", "visual_prompt": "Abstract path toward a warm horizon", "action": "campfire"},
+            {"narration": "They kept that thought on paper, so the rush of an ordinary day would not erase it.", "on_screen_text": "Keep the thought", "visual_prompt": "Paper, light, and editorial shadows", "action": "danger"},
+            {"narration": "This short story is fictional, but the question is real: what small detail would you notice in your own life?", "on_screen_text": "What would you notice?", "visual_prompt": "Calm ending card with a soft glow", "action": "survive"},
+            {"narration": "Sometimes change begins without a grand announcement. It starts with looking carefully at what is already near.", "on_screen_text": "Look carefully", "visual_prompt": "Abstract circles connected by a fine line", "action": "triumph"},
+            {"narration": "The character smiled and gave the idea more time. No promises, just one careful next step.", "on_screen_text": "No rush", "visual_prompt": "Dark background with a warm accent line", "action": "triumph"},
+            {"narration": "If this fictional sketch stayed with you, save the idea and share your own version in the comments.", "on_screen_text": "Your version", "visual_prompt": "Clean closing card inviting a gentle conversation", "action": "triumph"},
         ]
         title = _as_text(f"{topic}: a small turn", 70, "A small turn")
         description = f"An original {kind} about {topic}. The script was assembled locally with a transparent template; review it before publishing."
@@ -504,6 +526,128 @@ def _draw_character(
         draw.line([(cx, hip_y), (cx + int(30 * scale), foot_y)], fill="#ffffff", width=lw)
 
 
+def draw_action_scene(
+    draw: ImageDraw.ImageDraw,
+    action: str,
+    cx: int,
+    cy: int,
+    scale: float,
+    width: int,
+    height: int,
+    accent: str = "#38bdf8",
+    pale: str = "#94a3b8",
+    dark: str = "#0f172a",
+) -> None:
+    """Render full narrative environment, survival props, and animated character performing the action."""
+    ground_y = cy
+
+    # 1. EXPLORE: Walking through deep forest wilderness
+    if action == "explore":
+        for tx in range(60, width, 140):
+            draw.polygon([(tx, ground_y), (tx + 30, ground_y - int(160 * scale)), (tx + 60, ground_y)], fill="#1e293b")
+            draw.polygon([(tx + 10, ground_y - int(80 * scale)), (tx + 30, ground_y - int(220 * scale)), (tx + 50, ground_y - int(80 * scale))], fill="#0f172a")
+        draw.line([(0, ground_y + int(40 * scale)), (width, ground_y + int(10 * scale))], fill="#334155", width=max(2, int(4 * scale)))
+        head_y = ground_y - int(230 * scale)
+        draw.ellipse((cx - int(35 * scale), head_y - int(35 * scale), cx + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
+        draw.ellipse((cx + int(5 * scale), head_y - int(8 * scale), cx + int(22 * scale), head_y + int(10 * scale)), fill="#090d16")
+        draw.line([(cx, head_y + int(35 * scale)), (cx, ground_y - int(100 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
+        draw.rounded_rectangle((cx - int(45 * scale), head_y + int(45 * scale), cx - int(10 * scale), head_y + int(115 * scale)), radius=int(6 * scale), fill="#ea580c")
+        draw.line([(cx, ground_y - int(100 * scale)), (cx - int(35 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(cx, ground_y - int(100 * scale)), (cx + int(35 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(cx, head_y + int(50 * scale)), (cx + int(55 * scale), ground_y)], fill="#78350f", width=max(2, int(6 * scale)))
+
+    # 2. CRAFT: Chopping tree with stone axe and building shelter
+    elif action == "craft":
+        tx = int(width * 0.2)
+        draw.rectangle((tx - int(35 * scale), ground_y - int(320 * scale), tx + int(35 * scale), ground_y), fill="#78350f")
+        draw.polygon([(tx, ground_y - int(420 * scale)), (tx - int(120 * scale), ground_y - int(260 * scale)), (tx + int(120 * scale), ground_y - int(260 * scale))], fill="#15803d")
+        sx = int(width * 0.8)
+        draw.polygon([(sx - int(110 * scale), ground_y), (sx + int(40 * scale), ground_y), (sx - int(35 * scale), ground_y - int(180 * scale))], fill="#92400e")
+        char_x = int(width * 0.48)
+        head_y = ground_y - int(230 * scale)
+        draw.ellipse((char_x - int(35 * scale), head_y - int(35 * scale), char_x + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
+        draw.line([(char_x, head_y + int(35 * scale)), (char_x, ground_y - int(100 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
+        draw.line([(char_x, ground_y - int(100 * scale)), (char_x - int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(char_x, ground_y - int(100 * scale)), (char_x + int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(char_x, head_y + int(50 * scale)), (tx + int(35 * scale), ground_y - int(130 * scale))], fill="#78350f", width=max(2, int(7 * scale)))
+        draw.polygon([(tx + int(30 * scale), ground_y - int(150 * scale)), (tx + int(55 * scale), ground_y - int(130 * scale)), (tx + int(30 * scale), ground_y - int(110 * scale))], fill="#64748b")
+        draw.polygon([(tx + int(60 * scale), ground_y - int(160 * scale)), (tx + int(75 * scale), ground_y - int(170 * scale)), (tx + int(70 * scale), ground_y - int(155 * scale))], fill="#fbbf24")
+        draw.polygon([(tx + int(80 * scale), ground_y - int(135 * scale)), (tx + int(95 * scale), ground_y - int(140 * scale)), (tx + int(85 * scale), ground_y - int(125 * scale))], fill="#fbbf24")
+
+    # 3. CAMPFIRE: Midnight survival campfire with dancing flames & rising sparks
+    elif action == "campfire":
+        draw.ellipse((width - int(140 * scale), int(120 * scale), width - int(80 * scale), int(180 * scale)), fill="#fef08a")
+        draw.ellipse((width - int(155 * scale), int(115 * scale), width - int(95 * scale), int(175 * scale)), fill="#050811")
+        fx = width // 2
+        fy = ground_y
+        draw.line([(fx - int(45 * scale), fy), (fx + int(45 * scale), fy)], fill="#78350f", width=max(3, int(10 * scale)))
+        draw.line([(fx - int(30 * scale), fy), (fx + int(30 * scale), fy - int(20 * scale))], fill="#92400e", width=max(2, int(8 * scale)))
+        draw.polygon([(fx - int(35 * scale), fy), (fx, fy - int(95 * scale)), (fx + int(35 * scale), fy)], fill="#ea580c")
+        draw.polygon([(fx - int(20 * scale), fy), (fx, fy - int(70 * scale)), (fx + int(20 * scale), fy)], fill="#facc15")
+        for sx, sy in [(fx - 12, fy - 110), (fx + 10, fy - 135), (fx - 5, fy - 165), (fx + 18, fy - 190)]:
+            draw.ellipse((sx - 3, sy - 3, sx + 3, sy + 3), fill="#fef08a")
+        char_x = fx - int(130 * scale)
+        head_y = ground_y - int(180 * scale)
+        draw.rectangle((char_x - int(40 * scale), ground_y - int(50 * scale), char_x + int(40 * scale), ground_y), fill="#78350f")
+        draw.ellipse((char_x - int(30 * scale), head_y - int(30 * scale), char_x + int(30 * scale), head_y + int(30 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
+        draw.line([(char_x, head_y + int(30 * scale)), (char_x, ground_y - int(50 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
+        draw.line([(char_x, head_y + int(45 * scale)), (fx - int(40 * scale), fy - int(40 * scale))], fill="#ffffff", width=max(2, int(6 * scale)))
+
+    # 4. DANGER: Predators in the dark & defending with blazing torch
+    elif action == "danger":
+        draw.ellipse((width - int(180 * scale), ground_y - int(140 * scale), width, ground_y + int(20 * scale)), fill="#090d16")
+        draw.ellipse((width - int(130 * scale), ground_y - int(90 * scale), width - int(115 * scale), ground_y - int(78 * scale)), fill="#facc15")
+        draw.ellipse((width - int(95 * scale), ground_y - int(90 * scale), width - int(80 * scale), ground_y - int(78 * scale)), fill="#facc15")
+        draw.ellipse((width - int(124 * scale), ground_y - int(87 * scale), width - int(120 * scale), ground_y - int(81 * scale)), fill="#000000")
+        draw.ellipse((width - int(89 * scale), ground_y - int(87 * scale), width - int(85 * scale), ground_y - int(81 * scale)), fill="#000000")
+        char_x = int(width * 0.38)
+        head_y = ground_y - int(240 * scale)
+        draw.ellipse((char_x - int(35 * scale), head_y - int(35 * scale), char_x + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
+        draw.ellipse((char_x - int(18 * scale), head_y - int(12 * scale), char_x - int(4 * scale), head_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=2)
+        draw.ellipse((char_x + int(4 * scale), head_y - int(12 * scale), char_x + int(18 * scale), head_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=2)
+        draw.ellipse((char_x - int(12 * scale), head_y - int(4 * scale), char_x - int(8 * scale), head_y + int(4 * scale)), fill="#000000")
+        draw.ellipse((char_x + int(10 * scale), head_y - int(4 * scale), char_x + int(14 * scale), head_y + int(4 * scale)), fill="#000000")
+        draw.text((char_x + int(45 * scale), head_y - int(55 * scale)), "❗❗", fill="#f43f5e")
+        draw.line([(char_x, head_y + int(35 * scale)), (char_x, ground_y - int(100 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
+        draw.line([(char_x, ground_y - int(100 * scale)), (char_x - int(40 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(char_x, ground_y - int(100 * scale)), (char_x + int(40 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        torch_x = char_x + int(80 * scale)
+        torch_y = head_y + int(10 * scale)
+        draw.line([(char_x, head_y + int(40 * scale)), (torch_x, torch_y)], fill="#78350f", width=max(3, int(8 * scale)))
+        draw.polygon([(torch_x, torch_y), (torch_x + int(35 * scale), torch_y - int(45 * scale)), (torch_x + int(45 * scale), torch_y + int(15 * scale))], fill="#ea580c")
+        draw.polygon([(torch_x + int(10 * scale), torch_y - int(5 * scale)), (torch_x + int(30 * scale), torch_y - int(35 * scale)), (torch_x + int(35 * scale), torch_y + int(5 * scale))], fill="#facc15")
+
+    # 5. SURVIVE: Dawn morning horizon, smoldering coals, relief
+    elif action == "survive":
+        char_x = width // 2
+        head_y = ground_y - int(240 * scale)
+        draw.ellipse((char_x - int(50 * scale), ground_y - int(15 * scale), char_x - int(10 * scale), ground_y + int(10 * scale)), fill="#b91c1c")
+        hero_x = char_x + int(50 * scale)
+        draw.ellipse((hero_x - int(35 * scale), head_y - int(35 * scale), hero_x + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
+        draw.arc((hero_x - int(15 * scale), head_y, hero_x + int(15 * scale), head_y + int(20 * scale)), 10, 170, fill="#090d16", width=3)
+        draw.line([(hero_x, head_y + int(35 * scale)), (hero_x, ground_y - int(100 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
+        draw.line([(hero_x, ground_y - int(100 * scale)), (hero_x - int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(hero_x, ground_y - int(100 * scale)), (hero_x + int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+
+    # 6. TRIUMPH: Golden sunrise, beacon smoke signal, arms up in victory!
+    else:
+        sun_y = ground_y - int(80 * scale)
+        draw.ellipse((width // 2 - int(90 * scale), sun_y - int(90 * scale), width // 2 + int(90 * scale), sun_y + int(90 * scale)), fill="#f59e0b")
+        draw.polygon([(0, ground_y - int(120 * scale)), (int(width * 0.4), ground_y - int(120 * scale)), (int(width * 0.55), ground_y), (0, ground_y)], fill="#1e293b")
+        hero_x = int(width * 0.25)
+        hero_y = ground_y - int(120 * scale)
+        head_y = hero_y - int(210 * scale)
+        draw.ellipse((hero_x - int(30 * scale), head_y - int(30 * scale), hero_x + int(30 * scale), head_y + int(30 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
+        draw.text((hero_x + int(40 * scale), head_y - int(45 * scale)), "✨⭐", fill="#fef08a")
+        draw.line([(hero_x, head_y + int(30 * scale)), (hero_x, hero_y - int(80 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
+        draw.line([(hero_x, hero_y - int(80 * scale)), (hero_x - int(25 * scale), hero_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(hero_x, hero_y - int(80 * scale)), (hero_x + int(25 * scale), hero_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.line([(hero_x, head_y + int(40 * scale)), (hero_x - int(45 * scale), head_y - int(40 * scale))], fill="#ffffff", width=max(2, int(6 * scale)))
+        draw.line([(hero_x, head_y + int(40 * scale)), (hero_x + int(45 * scale), head_y - int(40 * scale))], fill="#ffffff", width=max(2, int(6 * scale)))
+        for sy in range(ground_y, int(height * 0.25), -40):
+            draw.ellipse((int(width * 0.75) - 25, sy - 25, int(width * 0.75) + 25, sy + 25), fill="#e2e8f0")
+
+
 def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> Path:
     """Generate an original square/vertical-safe cover featuring the story character."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -534,8 +678,8 @@ def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> 
         story["title"], _font(max(26, round(height * 0.046)), bold=True),
         (char_cx, round(height * 0.47)), bg="#ffffff", border=accent, text_color="#090d16",
     )
-    # Character in celebration pose
-    _draw_character(draw, char_cx, char_cy, char_scale, 3, accent, pale, dark)
+    # Action scene for cover
+    draw_action_scene(draw, "triumph", char_cx, char_cy, char_scale, width, height, accent, pale, dark)
 
     bar_width = round(width * .35)
     draw.rounded_rectangle(
@@ -558,13 +702,15 @@ def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> 
 
 
 def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, oversample: int = CARD_OVERSAMPLE) -> list[Path]:
-    """Render scene cards at 2x: includes animated stickman character with distinct scene poses."""
+    """Render scene cards at 2x: includes animated action character performing story actions with full environments."""
     unit_height = height * max(1, oversample)
     width = int(round(unit_height * 9 / 16 / 2) * 2)
     slides_dir = output_dir / "scenes"
     slides_dir.mkdir(parents=True, exist_ok=True)
     total = len(story["scenes"])
     paths: list[Path] = []
+    actions_order = ["explore", "craft", "campfire", "danger", "survive", "triumph"]
+
     for index, scene in enumerate(story["scenes"], start=1):
         dark, accent, pale = PALETTES[(index - 1) % len(PALETTES)]
         base = _vertical_gradient((width, unit_height), _hex(dark), _lerp_color(_hex(dark), (0, 0, 0), .5))
@@ -601,8 +747,9 @@ def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, 
             (char_cx, round(unit_height * 0.45)), bg="#ffffff", border=accent, text_color="#090d16",
         )
 
-        # Animated character with emotional pose for this scene
-        _draw_character(draw, char_cx, char_cy, char_scale, index - 1, accent, pale, dark)
+        # Draw full narrative action scene (explore, craft, campfire, danger, survive, triumph)
+        action = scene.get("action") or actions_order[(index - 1) % len(actions_order)]
+        draw_action_scene(draw, action, char_cx, char_cy, char_scale, width, unit_height, accent, pale, dark)
 
         # Accent bar + visual context prompt
         bar_width = round(width * .32)
