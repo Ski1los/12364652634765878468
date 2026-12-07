@@ -65,8 +65,8 @@ class UserStore:
                 return 999999
             return row[0]
 
-    def consume(self, user_id: int, admin_id: int | None = None) -> bool:
-        if admin_id and user_id == admin_id:
+    def consume(self, user_id: int, admin_id: int | None = None, free_mode: bool = True) -> bool:
+        if free_mode or (admin_id and user_id == admin_id):
             return True
         with sqlite3.connect(self.db_path) as conn:
             conn.row_factory = sqlite3.Row
@@ -101,6 +101,9 @@ class TelegramBot:
 
         admin_raw = os.getenv("ADMIN_TELEGRAM_ID", "").strip()
         self.admin_id = int(admin_raw) if admin_raw.isdigit() else None
+
+        free_mode_env = os.getenv("FREE_MODE", "1").strip().lower()
+        self.free_mode = free_mode_env not in ("0", "false", "no")
 
         db_file = (data_dir or Path(os.getenv("DATA_DIR", "./data"))) / "bot_users.db"
         self.users = UserStore(db_file)
@@ -166,52 +169,38 @@ class TelegramBot:
             )
 
     def handle_start(self, chat_id: int, username: str = "", first_name: str = "") -> None:
-        user = self.users.get_or_create(chat_id, username, first_name)
-        bal = user.get("balance", 3)
+        self.users.get_or_create(chat_id, username, first_name)
         welcome = (
             f"<b>👋 Привет, {esc(first_name or 'создатель')}!</b>\n\n"
-            "Я <b>ClipLab Online AI</b> — облачный комбайн для создания Shorts, Reels и TikTok на автопилоте:\n\n"
+            "Я <b>ClipLab Online AI</b> — полностью <b>бесплатный и безлимитный</b> комбайн для создания Shorts, Reels и TikTok:\n\n"
             "• <b>Нарезка длинных видео:</b> отправьте ссылку на YouTube или Twitch — нарежу вирусные моменты с динамическими субтитрами.\n"
             "• <b>Story Studio:</b> напишите <code>/story тема</code> — придумаю историю, озвучу и сделаю анимированный ролик с переходами.\n\n"
-            f"⭐️ Ваш баланс: <b>{bal} бесплатных генераций</b>."
+            "✨ <b>Всё бесплатно и без ограничений!</b> Никаких подписок, рекламы и оплат — генерируйте сколько угодно роликов."
         )
         markup = {
             "keyboard": [
                 [{"text": "✦ Создать Story Reel"}, {"text": "📚 Библиотека"}],
-                [{"text": "⭐️ Мой баланс / Оплата"}, {"text": "ℹ Помощь"}],
+                [{"text": "ℹ Помощь"}],
             ],
             "resize_keyboard": True,
         }
         self.send_message(chat_id, welcome, reply_markup=markup)
 
     def handle_balance(self, chat_id: int) -> None:
-        bal = self.users.get_balance(chat_id)
-        is_admin = (self.admin_id and chat_id == self.admin_id)
-        status_text = "Безлимит (Администратор)" if is_admin else f"<b>{bal}</b> генераций"
-
         text = (
-            f"⭐️ <b>Ваш профиль и баланс:</b>\n\n"
-            f"• Доступно генераций: {status_text}\n"
-            f"• 1 генерация = пакет из 3–6 готовых Shorts с субтитрами или 1 полный Story Reel с озвучкой и анимацией.\n\n"
-            "<b>Пополнить баланс через Telegram Stars (в 1 клик с любой карты):</b>\n"
-            "• /buy10 — 10 генераций (50 ⭐️)\n"
-            "• /buy30 — 30 генераций (120 ⭐️)"
+            "✨ <b>Режим: Полный бесплатный безлимит!</b>\n\n"
+            "Все функции ClipLab Online работают абсолютно бесплатно:\n"
+            "• Неограниченная нарезка YouTube и Twitch\n"
+            "• Неограниченная генерация Story Reels с озвучкой и анимацией\n"
+            "• Скачивание MP4 и субтитров без водяных знаков."
         )
-        markup = {
-            "inline_keyboard": [
-                [{"text": "⭐️ Купить 10 роликов (50 Stars)", "callback_data": "buy_10"}],
-                [{"text": "⭐️ Купить 30 роликов (120 Stars)", "callback_data": "buy_30"}],
-            ]
-        }
-        self.send_message(chat_id, text, reply_markup=markup)
+        self.send_message(chat_id, text)
 
     def handle_youtube_link(self, chat_id: int, url: str) -> None:
-        if not self.users.consume(chat_id, self.admin_id):
+        if not self.users.consume(chat_id, self.admin_id, free_mode=self.free_mode):
             self.send_message(
                 chat_id,
-                "⭐️ <b>У вас закончились генерации!</b>\n\n"
-                "Чтобы продолжить создавать видео, пополните баланс в Telegram Stars:\n"
-                "Нажмите <b>⭐️ Мой баланс / Оплата</b> или команду /buy10.",
+                "⭐️ <b>Генерация временно недоступна.</b> Попробуйте позже.",
             )
             return
 
@@ -304,12 +293,10 @@ class TelegramBot:
             self.send_message(chat_id, "ℹ <b>Укажите тему подробнее</b> (минимум 10 символов).\nПример: <code>/story загадочная находка в старой библиотеке</code>")
             return
 
-        if not self.users.consume(chat_id, self.admin_id):
+        if not self.users.consume(chat_id, self.admin_id, free_mode=self.free_mode):
             self.send_message(
                 chat_id,
-                "⭐️ <b>У вас закончились генерации!</b>\n\n"
-                "Чтобы продолжить создавать видео, пополните баланс в Telegram Stars:\n"
-                "Нажмите <b>⭐️ Мой баланс / Оплата</b> или команду /buy10.",
+                "⭐️ <b>Генерация временно недоступна.</b> Попробуйте позже.",
             )
             return
 

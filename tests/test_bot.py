@@ -9,15 +9,19 @@ def test_user_store_quotas_and_balance(tmp_path: Path):
     user = store.get_or_create(12345, "testuser", "Ivan")
     assert user["balance"] == 3
 
-    assert store.consume(12345) is True
+    # Free mode = True allows unlimited
+    assert store.consume(12345, free_mode=True) is True
+
+    # Free mode = False enforces balance
+    assert store.consume(12345, free_mode=False) is True
     assert store.get_balance(12345) == 2
-    assert store.consume(12345) is True
-    assert store.consume(12345) is True
-    assert store.consume(12345) is False  # out of balance
+    assert store.consume(12345, free_mode=False) is True
+    assert store.consume(12345, free_mode=False) is True
+    assert store.consume(12345, free_mode=False) is False  # out of balance
 
     store.add_balance(12345, 10)
     assert store.get_balance(12345) == 10
-    assert store.consume(12345) is True
+    assert store.consume(12345, free_mode=False) is True
 
 
 def test_telegram_bot_message_routing(monkeypatch, tmp_path: Path):
@@ -37,4 +41,4 @@ def test_telegram_bot_message_routing(monkeypatch, tmp_path: Path):
     # /balance
     sent.clear()
     bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "/balance"})
-    assert any("Ваш профиль и баланс" in (call[1] or {}).get("text", "") for call in sent)
+    assert any("бесплатный безлимит" in (call[1] or {}).get("text", "") for call in sent)
