@@ -35,9 +35,9 @@ services:
     # Если контейнер не может разрешить DNS (curl: (6) Could not resolve host /
     # Temporary failure in name resolution), раскомментируйте рабочие DNS-серверы —
     # они заменят унаследованный от хоста DNS только для этого сервиса:
-    # dns:
-    #   - 1.1.1.1
-    #   - 8.8.8.8
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     volumes:
       - ./data:/data
     restart: unless-stopped
@@ -68,6 +68,9 @@ services:
       CLIPLAB_API_URL: http://clipper:8000
     depends_on:
       - clipper
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     volumes:
       - ./data:/data
     restart: unless-stopped

@@ -51,6 +51,10 @@ class Settings:
         return self.data_dir / "jobs"
 
     @property
+    def broll_dir(self) -> Path:
+        return self.data_dir / "broll"
+
+    @property
     def model_cache_dir(self) -> Path:
         return self.data_dir / ".cache" / "huggingface"
 
@@ -143,5 +147,6 @@ def load_settings() -> Settings:
         raise ValueError("Для CLOUD_LLM_URL обязательно укажите CLOUD_LLM_MODEL.")
     data_dir.mkdir(parents=True, exist_ok=True)
     settings.jobs_dir.mkdir(parents=True, exist_ok=True)
+    settings.broll_dir.mkdir(parents=True, exist_ok=True)
     settings.model_cache_dir.mkdir(parents=True, exist_ok=True)
     return settings

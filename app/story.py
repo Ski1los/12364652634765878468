@@ -7,12 +7,14 @@ real people. Everything except the user-selected local models stays on disk.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
+import requests
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from .errors import PipelineError
@@ -621,22 +623,47 @@ def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, 
 
 
 def synthesize_narration(text: str, language: str, output_file: Path, settings: Settings, log: Log) -> str:
-    """Generate speech using Edge Neural Voice (free studio voice), Piper, or enhanced eSpeak NG."""
+    """Generate speech using ElevenLabs (if configured), Edge Neural (free studio voice), Piper, or eSpeak NG."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
     text_file = output_file.with_suffix(".txt")
     text_file.write_text(text, encoding="utf-8")
     voice_path = Path(settings.piper_voice_model) if settings.piper_voice_model else None
     engine: str | None = None
 
+    # 0. Try ElevenLabs if user configured API key
+    eleven_key = os.getenv("ELEVENLABS_API_KEY", "").strip()
+    if eleven_key:
+        voice_id = os.getenv("ELEVENLABS_VOICE_ID", "21m00Tcm4TlvDq8ikWAM").strip()
+        try:
+            log("Озвучиваю через студийный ElevenLabs (Hollywood качество)…")
+            res = requests.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                headers={"xi-api-key": eleven_key, "Content-Type": "application/json"},
+                json={"text": text, "model_id": "eleven_multilingual_v2"},
+                timeout=25,
+            )
+            if res.status_code == 200 and len(res.content) > 1000:
+                temp_mp3 = output_file.with_suffix(".eleven.mp3")
+                temp_mp3.write_bytes(res.content)
+                run_command([
+                    ffmpeg_executable(), "-y", "-i", str(temp_mp3),
+                    "-ac", "1", "-ar", "24000", str(output_file),
+                ], log)
+                temp_mp3.unlink(missing_ok=True)
+                if output_file.is_file() and output_file.stat().st_size >= 1000:
+                    engine = f"ElevenLabs ({voice_id})"
+        except Exception as e:
+            log(f"ElevenLabs недоступен ({e}). Пробую Edge Neural…")
+
     # 1. Try Studio-grade Edge Neural Voice (natural human voice actor)
     edge_tts_bin = shutil.which("edge-tts")
-    if edge_tts_bin:
+    if not engine and edge_tts_bin:
         voice = "ru-RU-DmitryNeural" if language.startswith("ru") else "en-US-ChristopherNeural"
         temp_mp3 = output_file.with_suffix(".edge.mp3")
         try:
             log(f"Озвучиваю студийным нейроголосом Edge Neural ({voice})…")
-            cmd = [edge_tts_bin, "--voice", voice, "--text", text, "--write-media", str(temp_mp3)]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+            cmd = [edge_tts_bin, "--voice", voice, "--rate=+0%", "--text", text, "--write-media", str(temp_mp3)]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=14)
             if res.returncode == 0 and temp_mp3.is_file() and temp_mp3.stat().st_size > 500:
                 run_command([
                     ffmpeg_executable(), "-y", "-i", str(temp_mp3),
@@ -834,6 +861,7 @@ def _generate_background_track(output_wav: Path, duration: float, style: str, lo
 
 
 def render_story(story: dict[str, Any], job: dict[str, Any], settings: Settings, output_dir: Path, log: Log) -> dict[str, Any]:
+    output_dir.mkdir(parents=True, exist_ok=True)
     height = job["render_height"]
     width = int(round(height * 9 / 16 / 2) * 2)
     narration = " ".join(scene["narration"] for scene in story["scenes"])
@@ -870,20 +898,63 @@ def render_story(story: dict[str, Any], job: dict[str, Any], settings: Settings,
             f"afade=t=out:st={fade_out_start:.3f}:d=0.8[aout]"
         )
 
-    command = [ffmpeg_executable(), "-y"]
-    for card in cards:
-        command.extend(["-i", str(card)])
-    command.extend(["-i", str(voice_file)])
-    if has_bgm:
-        command.extend(["-i", str(bgm_file)])
-    command.extend([
-        "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]", "-shortest",
-        "-threads", str(settings.ffmpeg_threads), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
-        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output_video),
-    ])
-    log("Собираю анимированный Story Reel: плавный зум карточек, переходы и вшитые субтитры…")
-    run_command(command, log)
+    broll_files = sorted([
+        p for p in settings.broll_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm")
+    ]) if settings.broll_dir.is_dir() else []
+
+    if broll_files:
+        broll_choice = broll_files[hash(story.get("title", "")) % len(broll_files)]
+        log(f"Использую живой фоновый видеоряд B-Roll: {broll_choice.name}…")
+        broll_graph = (
+            f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+            f"eq=contrast=1.05:brightness=-0.08:saturation=1.1,subtitles=filename='{subtitle}'[vout]"
+        )
+        audio_index = 1
+        fade_out_start = max(0.0, audio_duration - 0.8)
+        if has_bgm:
+            bgm_index = 2
+            broll_graph += (
+                f";[{audio_index}:a]aresample=44100,afade=t=in:st=0:d=0.25,"
+                f"afade=t=out:st={fade_out_start:.3f}:d=0.8[voice];"
+                f"[{bgm_index}:a]afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_start:.3f}:d=1.0,volume=0.15[bgm];"
+                f"[voice][bgm]amix=inputs=2:weights=1.0 0.15:duration=first[aout]"
+            )
+        else:
+            broll_graph += (
+                f";[{audio_index}:a]aresample=44100,afade=t=in:st=0:d=0.25,"
+                f"afade=t=out:st={fade_out_start:.3f}:d=0.8[aout]"
+            )
+        command = [
+            ffmpeg_executable(), "-y",
+            "-stream_loop", "-1", "-i", str(broll_choice), "-t", f"{audio_duration:.3f}",
+            "-i", str(voice_file),
+        ]
+        if has_bgm:
+            command.extend(["-i", str(bgm_file)])
+        command.extend([
+            "-filter_complex", broll_graph, "-map", "[vout]", "-map", "[aout]", "-shortest",
+            "-threads", str(settings.ffmpeg_threads), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
+            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output_video),
+        ])
+        log("Рендерю полноценное живое видео с B-Roll видеорядом и динамическими субтитрами…")
+        run_command(command, log)
+    else:
+        command = [ffmpeg_executable(), "-y"]
+        for card in cards:
+            command.extend(["-i", str(card)])
+        command.extend(["-i", str(voice_file)])
+        if has_bgm:
+            command.extend(["-i", str(bgm_file)])
+        command.extend([
+            "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]", "-shortest",
+            "-threads", str(settings.ffmpeg_threads), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
+            "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output_video),
+        ])
+        log("Собираю анимированный Story Reel: плавный зум карточек, переходы и вшитые субтитры…")
+        run_command(command, log)
     if not output_video.is_file() or output_video.stat().st_size < 1024:
         raise PipelineError("Не удалось собрать итоговый Story Reel.")
     return {
