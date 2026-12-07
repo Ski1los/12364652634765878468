@@ -23,12 +23,14 @@ def esc(value: Any) -> str:
 
 
 class UserStore:
-    """Lightweight SQLite database for user balances and premium status."""
+    """Lightweight, thread-safe SQLite database for user balances and premium status."""
 
     def __init__(self, db_path: Path):
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA busy_timeout=5000;")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS users (
                     user_id INTEGER PRIMARY KEY,
@@ -41,8 +43,11 @@ class UserStore:
             """)
             conn.commit()
 
+    def _connect(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.db_path, timeout=25.0)
+
     def get_or_create(self, user_id: int, username: str = "", first_name: str = "") -> dict[str, Any]:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cur = conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
             row = cur.fetchone()
@@ -56,7 +61,7 @@ class UserStore:
             return {"user_id": user_id, "username": username, "first_name": first_name, "balance": 3, "is_premium": 0}
 
     def get_balance(self, user_id: int) -> int:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             cur = conn.execute("SELECT balance, is_premium FROM users WHERE user_id = ?", (user_id,))
             row = cur.fetchone()
             if not row:
@@ -68,7 +73,7 @@ class UserStore:
     def consume(self, user_id: int, admin_id: int | None = None, free_mode: bool = True) -> bool:
         if free_mode or (admin_id and user_id == admin_id):
             return True
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.row_factory = sqlite3.Row
             cur = conn.execute("SELECT balance, is_premium FROM users WHERE user_id = ?", (user_id,))
             row = cur.fetchone()
@@ -83,7 +88,7 @@ class UserStore:
             return True
 
     def add_balance(self, user_id: int, amount: int) -> int:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._connect() as conn:
             conn.execute("UPDATE users SET balance = balance + ? WHERE user_id = ?", (amount, user_id))
             conn.commit()
             cur = conn.execute("SELECT balance FROM users WHERE user_id = ?", (user_id,))

@@ -226,6 +226,7 @@ def generate_script(job: dict[str, Any], settings: Settings, log: Log) -> dict[s
                 "narration": narration,
                 "on_screen_text": _as_text(item.get("on_screen_text"), 90, "Продолжение истории"),
                 "visual_prompt": _as_text(item.get("visual_prompt"), 240, "Абстрактная сюжетная карточка"),
+                "action": _as_text(item.get("action"), 30, ""),
             })
         if len(scenes) < 4:
             raise PipelineError("В сгенерированном сценарии слишком мало текста.")
@@ -769,11 +770,21 @@ def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, 
     return paths
 
 
+def _clean_narration_text(text: str) -> str:
+    """Preprocess narration for natural speech synthesis without glitches or symbol reading."""
+    text = re.sub(r'[*_#>`~"\'«»]', ' ', text)
+    text = re.sub(r'[\U00010000-\U0010ffff]', '', text)
+    text = re.sub(r'\s+([,.:!?])', r'\1', text)
+    text = re.sub(r'\s+', ' ', text)
+    return text.strip()
+
+
 def synthesize_narration(text: str, language: str, output_file: Path, settings: Settings, log: Log) -> str:
     """Generate speech using ElevenLabs (if configured), Edge Neural (free studio voice), Piper, or eSpeak NG."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
+    clean_text = _clean_narration_text(text) or text
     text_file = output_file.with_suffix(".txt")
-    text_file.write_text(text, encoding="utf-8")
+    text_file.write_text(clean_text, encoding="utf-8")
     voice_path = Path(settings.piper_voice_model) if settings.piper_voice_model else None
     engine: str | None = None
 
@@ -786,7 +797,7 @@ def synthesize_narration(text: str, language: str, output_file: Path, settings: 
             res = requests.post(
                 f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
                 headers={"xi-api-key": eleven_key, "Content-Type": "application/json"},
-                json={"text": text, "model_id": "eleven_multilingual_v2"},
+                json={"text": clean_text, "model_id": "eleven_multilingual_v2"},
                 timeout=25,
             )
             if res.status_code == 200 and len(res.content) > 1000:
@@ -805,11 +816,11 @@ def synthesize_narration(text: str, language: str, output_file: Path, settings: 
     # 1. Try Studio-grade Edge Neural Voice (natural human voice actor)
     edge_tts_bin = shutil.which("edge-tts")
     if not engine and edge_tts_bin:
-        voice = "ru-RU-DmitryNeural" if language.startswith("ru") else "en-US-ChristopherNeural"
+        voice = os.getenv("VOICE_NAME", "").strip() or ("ru-RU-DmitryNeural" if language.startswith("ru") else "en-US-ChristopherNeural")
         temp_mp3 = output_file.with_suffix(".edge.mp3")
         try:
             log(f"Озвучиваю студийным нейроголосом Edge Neural ({voice})…")
-            cmd = [edge_tts_bin, "--voice", voice, "--rate=+0%", "--text", text, "--write-media", str(temp_mp3)]
+            cmd = [edge_tts_bin, "--voice", voice, "--rate=+0%", "--text", clean_text, "--write-media", str(temp_mp3)]
             res = subprocess.run(cmd, capture_output=True, text=True, timeout=14)
             if res.returncode == 0 and temp_mp3.is_file() and temp_mp3.stat().st_size > 500:
                 run_command([
@@ -972,9 +983,9 @@ def _generate_background_track(output_wav: Path, duration: float, style: str, lo
         dur = f"{max(3.0, duration + 1.0):.2f}"
         if style == "ambient":
             filter_spec = (
-                "[1:a]lowpass=f=400,volume=0.10[n];"
-                "[2:a]volume=0.06[b];"
-                "[3:a]volume=0.04[m];"
+                "[0:a]lowpass=f=400,volume=0.08[n];"
+                "[1:a]volume=0.05[b];"
+                "[2:a]volume=0.03[m];"
                 "[n][b][m]amix=inputs=3:duration=first[out]"
             )
             command = [
@@ -987,9 +998,9 @@ def _generate_background_track(output_wav: Path, duration: float, style: str, lo
             ]
         else:
             filter_spec = (
-                "[1:a]lowpass=f=500,volume=0.12[n];"
-                "[2:a]volume=0.07[b];"
-                "[3:a]volume=0.04[m];"
+                "[0:a]lowpass=f=500,volume=0.10[n];"
+                "[1:a]volume=0.06[b];"
+                "[2:a]volume=0.04[m];"
                 "[n][b][m]amix=inputs=3:duration=first[out]"
             )
             command = [
