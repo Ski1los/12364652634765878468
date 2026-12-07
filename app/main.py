@@ -23,7 +23,7 @@ class CreateStory(BaseModel):
     story_kind: Literal["fictional", "inspiration", "curiosity"] = "fictional"
     language: Literal["ru", "en"] = "ru"
     duration_seconds: Literal[30, 45, 60, 90] = 45
-    visual_style: Literal["cinematic", "comic", "minimal"] = "cinematic"
+    visual_style: Literal["stickman", "cinematic", "comic", "minimal"] = "stickman"
     render_height: Literal[720, 1080] = 720
     background_music: Literal["none", "lofi", "ambient"] = "lofi"
     cloud_processing_allowed: bool = False

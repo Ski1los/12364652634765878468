@@ -66,7 +66,12 @@ def _story_prompt(job: dict[str, Any]) -> str:
         "inspiration": "оригинальная вдохновляющая история без обещаний успеха, заработка или результата",
         "curiosity": "оригинальный развлекательный сценарий с безопасным вымышленным допущением; не выдавай его за новость или факт",
     }[job["story_kind"]]
-    style = {"cinematic": "кинематографичный", "comic": "живой и ироничный", "minimal": "спокойный минималистичный"}[job["visual_style"]]
+    style = {
+        "stickman": "динамичные анимированные персонажи и скетч-дудлы",
+        "cinematic": "кинематографичный",
+        "comic": "живой и ироничный",
+        "minimal": "спокойный минималистичный",
+    }.get(job.get("visual_style"), "динамичные анимированные персонажи")
     return f"""Ты сценарист коротких вертикальных видео. Напиши на {language} {kind}.
 Тема пользователя: {job['topic']!r}
 Целевая длительность озвучки: около {job['duration_seconds']} секунд. Визуальный тон: {style}.
@@ -356,8 +361,149 @@ def _progress_dots(draw: ImageDraw.ImageDraw, size: tuple[int, int], index: int,
             draw.ellipse(box, outline=pale, width=max(2, radius // 3))
 
 
+def _draw_speech_bubble(
+    draw: ImageDraw.ImageDraw,
+    bbox: tuple[float, float, float, float],
+    text: str,
+    font: ImageFont.ImageFont,
+    pointer_pos: tuple[float, float],
+    bg: str = "#ffffff",
+    border: str = "#38bdf8",
+    text_color: str = "#090d16",
+) -> None:
+    x1, y1, x2, y2 = bbox
+    r = max(10, int((y2 - y1) * 0.10))
+    # Drop shadow for cartoon depth
+    draw.rounded_rectangle((x1 + 3, y1 + 5, x2 + 3, y2 + 5), radius=r, fill="#050811")
+    draw.rounded_rectangle((x1, y1, x2, y2), radius=r, fill=bg, outline=border, width=max(2, int(r * 0.16)))
+    # Pointer triangle towards character
+    px, py = pointer_pos
+    bx = (x1 + x2) / 2
+    pw = max(12, int(r * 0.35))
+    triangle = [(bx - pw, y2), (bx + pw, y2), (px, py)]
+    draw.polygon(triangle, fill=bg)
+    draw.line([(bx - pw, y2), (px, py)], fill=border, width=max(2, int(r * 0.16)))
+    draw.line([(px, py), (bx + pw, y2)], fill=border, width=max(2, int(r * 0.16)))
+    # Centered legible text
+    pad_x = int((x2 - x1) * 0.07)
+    pad_y = int((y2 - y1) * 0.08)
+    _draw_centered(
+        draw, (x1 + pad_x, y1 + pad_y, x2 - pad_x, y2 - pad_y),
+        text, font, text_color, spacing=max(4, int(pad_y * 0.2)),
+        stroke=0, stroke_fill=bg,
+    )
+
+
+def _draw_character(
+    draw: ImageDraw.ImageDraw,
+    cx: int,
+    cy: int,
+    scale: float,
+    pose_idx: int,
+    accent: str,
+    pale: str,
+    dark: str,
+) -> None:
+    """Draw an expressive cartoon doodle / stickman character with distinct poses and emotions."""
+    r = int(50 * scale)
+    head_y = cy - int(240 * scale)
+
+    # Ground shadow
+    draw.ellipse((cx - int(80 * scale), cy - int(15 * scale), cx + int(80 * scale), cy + int(15 * scale)), fill="#050811")
+
+    # Head with smooth outline
+    draw.ellipse((cx - r - int(3 * scale), head_y - r - int(3 * scale), cx + r + int(3 * scale), head_y + r + int(3 * scale)), fill="#090d16")
+    draw.ellipse((cx - r, head_y - r, cx + r, head_y + r), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
+
+    eye_y = head_y - int(8 * scale)
+    ew = int(9 * scale)
+    eh = int(13 * scale)
+
+    pose = pose_idx % 4
+    if pose == 2:  # Dramatic shock / Climax
+        # Wide circles
+        draw.ellipse((cx - int(26 * scale), eye_y - int(12 * scale), cx - int(6 * scale), eye_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(3 * scale)))
+        draw.ellipse((cx + int(6 * scale), eye_y - int(12 * scale), cx + int(26 * scale), eye_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(3 * scale)))
+        # Pinpoint pupils
+        draw.ellipse((cx - int(18 * scale), eye_y - int(4 * scale), cx - int(12 * scale), eye_y + int(4 * scale)), fill="#090d16")
+        draw.ellipse((cx + int(12 * scale), eye_y - int(4 * scale), cx + int(18 * scale), eye_y + int(4 * scale)), fill="#090d16")
+        # Screaming open mouth
+        draw.ellipse((cx - int(16 * scale), head_y + int(10 * scale), cx + int(16 * scale), head_y + int(34 * scale)), fill="#e11d48", outline="#090d16", width=max(2, int(3 * scale)))
+        # Sweat droplet
+        draw.polygon([(cx + int(36 * scale), head_y - int(28 * scale)), (cx + int(30 * scale), head_y - int(12 * scale)), (cx + int(42 * scale), head_y - int(12 * scale))], fill="#38bdf8")
+        draw.ellipse((cx + int(30 * scale), head_y - int(18 * scale), cx + int(42 * scale), head_y - int(6 * scale)), fill="#38bdf8")
+        # Exclamation marks
+        draw.text((cx + int(55 * scale), head_y - int(65 * scale)), "❗❗", fill=accent)
+    elif pose == 1:  # Thinking / Mystery
+        # Raised eyebrow
+        draw.arc((cx - int(28 * scale), eye_y - int(24 * scale), cx - int(6 * scale), eye_y - int(10 * scale)), 200, 360, fill="#090d16", width=max(2, int(3 * scale)))
+        draw.ellipse((cx - int(22 * scale), eye_y - eh, cx - int(22 * scale) + ew * 2, eye_y + eh), fill="#090d16")
+        draw.ellipse((cx + int(8 * scale), eye_y - eh + int(4 * scale), cx + int(8 * scale) + ew * 2, eye_y + eh - int(4 * scale)), fill="#090d16")
+        # Thoughtful mouth
+        draw.line((cx - int(10 * scale), head_y + int(20 * scale), cx + int(15 * scale), head_y + int(14 * scale)), fill="#090d16", width=max(2, int(3 * scale)))
+        # Question mark
+        draw.text((cx + int(50 * scale), head_y - int(65 * scale)), "❓", fill=accent)
+    elif pose == 3:  # Celebrating / Victory
+        # Joyful squinting arcs
+        draw.arc((cx - int(26 * scale), eye_y - int(10 * scale), cx - int(6 * scale), eye_y + int(10 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
+        draw.arc((cx + int(6 * scale), eye_y - int(10 * scale), cx + int(26 * scale), eye_y + int(10 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
+        # Blush cheeks
+        draw.ellipse((cx - int(38 * scale), head_y + int(4 * scale), cx - int(20 * scale), head_y + int(16 * scale)), fill="#f43f5e")
+        draw.ellipse((cx + int(20 * scale), head_y + int(4 * scale), cx + int(38 * scale), head_y + int(16 * scale)), fill="#f43f5e")
+        # Big smile
+        draw.arc((cx - int(22 * scale), head_y + int(6 * scale), cx + int(22 * scale), head_y + int(30 * scale)), 10, 170, fill="#090d16", width=max(2, int(4 * scale)))
+        draw.text((cx + int(50 * scale), head_y - int(60 * scale)), "✨", fill=accent)
+        draw.text((cx - int(75 * scale), head_y - int(60 * scale)), "⭐", fill=accent)
+    else:  # Greeting / Intro
+        # Cute cartoon eyes with shines
+        draw.ellipse((cx - int(24 * scale), eye_y - eh, cx - int(24 * scale) + ew * 2, eye_y + eh), fill="#090d16")
+        draw.ellipse((cx + int(6 * scale), eye_y - eh, cx + int(6 * scale) + ew * 2, eye_y + eh), fill="#090d16")
+        draw.ellipse((cx - int(18 * scale), eye_y - eh + int(3 * scale), cx - int(10 * scale), eye_y - int(2 * scale)), fill="#ffffff")
+        draw.ellipse((cx + int(12 * scale), eye_y - eh + int(3 * scale), cx + int(20 * scale), eye_y - int(2 * scale)), fill="#ffffff")
+        # Blush
+        draw.ellipse((cx - int(36 * scale), head_y + int(6 * scale), cx - int(22 * scale), head_y + int(16 * scale)), fill="#f43f5e")
+        draw.ellipse((cx + int(22 * scale), head_y + int(6 * scale), cx + int(36 * scale), head_y + int(16 * scale)), fill="#f43f5e")
+        # Friendly smile
+        draw.arc((cx - int(20 * scale), head_y + int(6 * scale), cx + int(20 * scale), head_y + int(26 * scale)), 10, 170, fill="#090d16", width=max(2, int(4 * scale)))
+        draw.text((cx - int(70 * scale), head_y - int(60 * scale)), "👋", fill=accent)
+
+    neck_y = head_y + r
+    hip_y = neck_y + int(115 * scale)
+    lw = max(3, int(7 * scale))
+
+    # Body spine
+    draw.line((cx, neck_y, cx, hip_y), fill="#ffffff", width=lw)
+
+    # Limbs based on pose
+    if pose == 2:  # Panic clutching head
+        draw.line([(cx, neck_y + int(15 * scale)), (cx - int(48 * scale), neck_y), (cx - int(42 * scale), head_y + int(10 * scale))], fill="#ffffff", width=lw)
+        draw.line([(cx, neck_y + int(15 * scale)), (cx + int(48 * scale), neck_y), (cx + int(42 * scale), head_y + int(10 * scale))], fill="#ffffff", width=lw)
+        foot_y = cy - int(15 * scale)
+        draw.line([(cx, hip_y), (cx - int(45 * scale), foot_y)], fill="#ffffff", width=lw)
+        draw.line([(cx, hip_y), (cx + int(45 * scale), foot_y)], fill="#ffffff", width=lw)
+    elif pose == 1:  # Hand on chin
+        draw.line([(cx, neck_y + int(20 * scale)), (cx - int(32 * scale), neck_y + int(55 * scale)), (cx, hip_y - int(10 * scale))], fill="#ffffff", width=lw)
+        draw.line([(cx, neck_y + int(20 * scale)), (cx + int(38 * scale), neck_y + int(40 * scale)), (cx + int(16 * scale), head_y + int(22 * scale))], fill="#ffffff", width=lw)
+        foot_y = cy - int(5 * scale)
+        draw.line([(cx, hip_y), (cx - int(25 * scale), foot_y)], fill="#ffffff", width=lw)
+        draw.line([(cx, hip_y), (cx + int(30 * scale), foot_y)], fill="#ffffff", width=lw)
+    elif pose == 3:  # Double celebration V-arms \o/
+        draw.line([(cx, neck_y + int(15 * scale)), (cx - int(50 * scale), neck_y - int(25 * scale)), (cx - int(65 * scale), neck_y - int(65 * scale))], fill="#ffffff", width=lw)
+        draw.line([(cx, neck_y + int(15 * scale)), (cx + int(50 * scale), neck_y - int(25 * scale)), (cx + int(65 * scale), neck_y - int(65 * scale))], fill="#ffffff", width=lw)
+        foot_y = cy - int(5 * scale)
+        draw.line([(cx, hip_y), (cx - int(35 * scale), foot_y)], fill="#ffffff", width=lw)
+        draw.line([(cx, hip_y), (cx + int(35 * scale), foot_y)], fill="#ffffff", width=lw)
+    else:  # Waving hand
+        draw.line([(cx, neck_y + int(15 * scale)), (cx - int(52 * scale), neck_y - int(20 * scale)), (cx - int(72 * scale), neck_y - int(65 * scale))], fill="#ffffff", width=lw)
+        draw.ellipse((cx - int(82 * scale), neck_y - int(75 * scale), cx - int(62 * scale), neck_y - int(55 * scale)), fill="#ffffff")
+        draw.line([(cx, neck_y + int(15 * scale)), (cx + int(45 * scale), neck_y + int(35 * scale)), (cx + int(72 * scale), neck_y + int(30 * scale))], fill="#ffffff", width=lw)
+        foot_y = cy - int(5 * scale)
+        draw.line([(cx, hip_y), (cx - int(30 * scale), foot_y)], fill="#ffffff", width=lw)
+        draw.line([(cx, hip_y), (cx + int(30 * scale), foot_y)], fill="#ffffff", width=lw)
+
+
 def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> Path:
-    """Generate an original square/vertical-safe cover without external imagery."""
+    """Generate an original square/vertical-safe cover featuring the story character."""
     output_dir.mkdir(parents=True, exist_ok=True)
     width = int(round(height * 9 / 16 / 2) * 2)
     dark, accent, pale = PALETTES[0]
@@ -366,7 +512,7 @@ def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> 
     image = _legibility_shade(image)
     draw = ImageDraw.Draw(image)
     margin = round(width * .085)
-    chip_top, chip_bottom = round(height * .08), round(height * .16)
+    chip_top, chip_bottom = round(height * .065), round(height * .13)
     draw.rounded_rectangle((margin, chip_top, width - margin, chip_bottom), radius=14, fill=accent)
     chip_font = _font(max(15, round(height * .018)), bold=True)
     chip_label = "CLIPLAB ORIGINAL STORY"
@@ -375,28 +521,32 @@ def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> 
         ((width - (label_box[2] - label_box[0])) / 2, (chip_top + chip_bottom - (label_box[3] - label_box[1])) / 2 - label_box[1]),
         chip_label, font=chip_font, fill=dark,
     )
-    _draw_centered(
-        draw,
-        (margin, round(height * .24), width - margin, round(height * .60)),
-        story["title"],
-        _font(max(34, round(height * .058)), bold=True),
-        "#ffffff",
-        spacing=round(height * .012),
-        stroke=max(2, round(height * .0025)),
-        stroke_fill="#0b0f14",
+    # Speech bubble with title
+    bubble_top = round(height * .16)
+    bubble_bottom = round(height * .44)
+    char_cx = width // 2
+    char_cy = round(height * 0.74)
+    char_scale = height * 0.00135
+    _draw_speech_bubble(
+        draw, (margin, bubble_top, width - margin, bubble_bottom),
+        story["title"], _font(max(26, round(height * 0.046)), bold=True),
+        (char_cx, round(height * 0.47)), bg="#ffffff", border=accent, text_color="#090d16",
     )
-    bar_width = round(width * .32)
+    # Character in celebration pose
+    _draw_character(draw, char_cx, char_cy, char_scale, 3, accent, pale, dark)
+
+    bar_width = round(width * .35)
     draw.rounded_rectangle(
-        ((width - bar_width) / 2, round(height * .665), (width + bar_width) / 2, round(height * .665) + max(5, round(height * .007))),
+        ((width - bar_width) / 2, round(height * .78), (width + bar_width) / 2, round(height * .78) + max(4, round(height * .006))),
         radius=max(3, round(height * .003)), fill=accent,
     )
     _draw_centered(
         draw,
-        (margin, round(height * .73), width - margin, round(height * .90)),
+        (margin, round(height * .81), width - margin, round(height * .92)),
         story["hook"],
-        _font(max(17, round(height * .022))),
+        _font(max(16, round(height * .022))),
         pale,
-        spacing=round(height * .007),
+        spacing=round(height * .006),
         stroke=max(1, round(height * .0012)),
         stroke_fill="#0b0f14",
     )
@@ -406,7 +556,7 @@ def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> 
 
 
 def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, oversample: int = CARD_OVERSAMPLE) -> list[Path]:
-    """Render scene cards at 2x: ffmpeg zooms into them, so extra pixels keep it crisp."""
+    """Render scene cards at 2x: includes animated stickman character with distinct scene poses."""
     unit_height = height * max(1, oversample)
     width = int(round(unit_height * 9 / 16 / 2) * 2)
     slides_dir = output_dir / "scenes"
@@ -419,9 +569,10 @@ def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, 
         image = _glow_blobs(base, accent, pale)
         image = _legibility_shade(image)
         draw = ImageDraw.Draw(image)
-        margin = round(width * .09)
-        # Accent chip with the scene counter anchors the editorial layout.
-        chip_top, chip_bottom = round(unit_height * .085), round(unit_height * .145)
+        margin = round(width * .085)
+
+        # Scene counter chip
+        chip_top, chip_bottom = round(unit_height * .06), round(unit_height * .115)
         chip_font = _font(max(16, round(unit_height * .018)), bold=True)
         chip_label = f"STORY  ·  {index:02}/{total:02}"
         label_box = draw.textbbox((0, 0), chip_label, font=chip_font)
@@ -434,18 +585,31 @@ def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, 
             ((width - (label_box[2] - label_box[0])) / 2, (chip_top + chip_bottom - (label_box[3] - label_box[1])) / 2 - label_box[1]),
             chip_label, font=chip_font, fill=dark,
         )
-        _draw_centered(
-            draw, (margin, round(unit_height * .26), width - margin, round(unit_height * .58)), scene["on_screen_text"],
-            _font(max(30, round(unit_height * .056)), bold=True), "#ffffff", spacing=round(unit_height * .011),
-            stroke=max(2, round(unit_height * .0022)), stroke_fill="#0b0f14",
+
+        # Speech bubble with on-screen scene text
+        bubble_top = round(unit_height * .14)
+        bubble_bottom = round(unit_height * .42)
+        char_cx = width // 2
+        char_cy = round(unit_height * 0.73)
+        char_scale = unit_height * 0.00135
+
+        _draw_speech_bubble(
+            draw, (margin, bubble_top, width - margin, bubble_bottom),
+            scene["on_screen_text"], _font(max(28, round(unit_height * 0.048)), bold=True),
+            (char_cx, round(unit_height * 0.45)), bg="#ffffff", border=accent, text_color="#090d16",
         )
-        bar_width = round(width * .30)
+
+        # Animated character with emotional pose for this scene
+        _draw_character(draw, char_cx, char_cy, char_scale, index - 1, accent, pale, dark)
+
+        # Accent bar + visual context prompt
+        bar_width = round(width * .32)
         draw.rounded_rectangle(
-            ((width - bar_width) / 2, round(unit_height * .63), (width + bar_width) / 2, round(unit_height * .63) + max(5, round(unit_height * .006))),
+            ((width - bar_width) / 2, round(unit_height * .77), (width + bar_width) / 2, round(unit_height * .77) + max(4, round(unit_height * .006))),
             radius=max(3, round(unit_height * .003)), fill=accent,
         )
         _draw_centered(
-            draw, (margin, round(unit_height * .68), width - margin, round(unit_height * .80)), scene["visual_prompt"],
+            draw, (margin, round(unit_height * .80), width - margin, round(unit_height * .90)), scene["visual_prompt"],
             _font(max(16, round(unit_height * .019))), pale, spacing=round(unit_height * .006),
             stroke=max(1, round(unit_height * .0011)), stroke_fill="#0b0f14",
         )
@@ -457,39 +621,88 @@ def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, 
 
 
 def synthesize_narration(text: str, language: str, output_file: Path, settings: Settings, log: Log) -> str:
+    """Generate speech using Edge Neural Voice (free studio voice), Piper, or enhanced eSpeak NG."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
     text_file = output_file.with_suffix(".txt")
     text_file.write_text(text, encoding="utf-8")
     voice_path = Path(settings.piper_voice_model) if settings.piper_voice_model else None
-    piper = shutil.which("piper")
     engine: str | None = None
 
-    if voice_path and piper:
-        if not voice_path.is_file():
-            log(f"Файл Piper-модели не найден по пути '{voice_path}'. Переключаюсь на локальный eSpeak NG…")
-        else:
-            command = [piper, "--model", str(voice_path), "--output_file", str(output_file)]
+    # 1. Try Studio-grade Edge Neural Voice (natural human voice actor)
+    edge_tts_bin = shutil.which("edge-tts")
+    if edge_tts_bin:
+        voice = "ru-RU-DmitryNeural" if language.startswith("ru") else "en-US-ChristopherNeural"
+        temp_mp3 = output_file.with_suffix(".edge.mp3")
+        try:
+            log(f"Озвучиваю студийным нейроголосом Edge Neural ({voice})…")
+            cmd = [edge_tts_bin, "--voice", voice, "--text", text, "--write-media", str(temp_mp3)]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=12)
+            if res.returncode == 0 and temp_mp3.is_file() and temp_mp3.stat().st_size > 500:
+                run_command([
+                    ffmpeg_executable(), "-y", "-i", str(temp_mp3),
+                    "-af", "highpass=f=75,lowpass=f=13000,equalizer=f=250:width_type=o:w=1:g=2,volume=1.1",
+                    "-ac", "1", "-ar", "24000", str(output_file),
+                ], log)
+                if output_file.is_file() and output_file.stat().st_size >= 500:
+                    engine = f"Edge Neural Voice ({voice})"
+        except Exception as e:
+            log(f"Студийный Edge Neural недоступен ({e}). Пробую локальный Piper…")
+        finally:
+            if temp_mp3.is_file():
+                temp_mp3.unlink(missing_ok=True)
+
+    # 2. Try Local Piper Neural Voice
+    piper = shutil.which("piper")
+    if not engine and piper:
+        if not voice_path or not voice_path.is_file():
+            found = False
+            for candidate in [
+                Path("/data/voices/ru_RU-dmitri-medium.onnx"),
+                Path("./data/voices/ru_RU-dmitri-medium.onnx"),
+                Path("data/voices/ru_RU-dmitri-medium.onnx"),
+                Path("/app/voices/ru_RU-dmitri-medium.onnx"),
+            ]:
+                if candidate.is_file():
+                    voice_path = candidate
+                    found = True
+                    break
+            if not found:
+                log(f"Файл Piper-модели не найден по пути '{voice_path or 'data/voices'}'. Переключаюсь на локальный eSpeak NG…")
+
+        if voice_path and voice_path.is_file():
+            command = [piper, "--model", str(voice_path), "--output_file", str(output_file), "--length-scale", "1.0"]
             if settings.piper_speaker:
                 command.extend(["--speaker", settings.piper_speaker])
-            log("Озвучиваю локальной Piper-моделью…")
+            log(f"Озвучиваю локальной нейросетью Piper ({voice_path.name})…")
             try:
                 process = subprocess.run(command, input=text, text=True, capture_output=True, check=False)
                 if process.returncode != 0 or not output_file.is_file() or output_file.stat().st_size < 300:
                     err_msg = (process.stderr or process.stdout or "").strip()[-300:]
                     log(f"Piper не смог создать аудио ({err_msg or 'код ' + str(process.returncode)}). Переключаюсь на eSpeak NG…")
                 else:
-                    engine = "Piper (локальная модель)"
+                    # Apply studio radio warmth filter to Piper
+                    enhanced = output_file.with_suffix(".enhanced.wav")
+                    try:
+                        run_command([
+                            ffmpeg_executable(), "-y", "-i", str(output_file),
+                            "-af", "highpass=f=80,equalizer=f=260:width_type=o:w=1:g=2.5,equalizer=f=3200:width_type=o:w=1:g=2,volume=1.15",
+                            "-ac", "1", "-ar", "24000", str(enhanced),
+                        ], log)
+                        if enhanced.is_file() and enhanced.stat().st_size >= 500:
+                            enhanced.replace(output_file)
+                    except Exception:
+                        pass
+                    engine = f"Piper ({voice_path.stem})"
             except Exception as error:
                 log(f"Ошибка запуска Piper ({error}). Переключаюсь на eSpeak NG…")
 
+    # 3. Fallback: eSpeak NG with voice warming filter
     if not engine:
-        # Included by the Docker image. It is a zero-setup offline fallback, not a cloud request.
         espeak = shutil.which("espeak-ng") or shutil.which("espeak")
         if espeak:
             voice = "ru" if language == "ru" else "en-us"
-            # A slower rate and small word gaps keep the synthetic fallback understandable.
-            command = [espeak, "-v", voice, "-s", "140", "-g", "6", "-w", str(output_file), "-f", str(text_file)]
-            log("Озвучиваю через локальный eSpeak NG (для естественного голоса Piper: python -m app.download_voice dmitri)…")
+            command = [espeak, "-v", voice, "-s", "140", "-p", "48", "-g", "5", "-w", str(output_file), "-f", str(text_file)]
+            log("Озвучиваю через локальный eSpeak NG (для студийного звука подключите Piper или Edge Neural)…")
             try:
                 run_command(command, log)
                 if output_file.is_file() and output_file.stat().st_size >= 300:
@@ -498,16 +711,13 @@ def synthesize_narration(text: str, language: str, output_file: Path, settings: 
                 log(f"eSpeak NG завершился с ошибкой: {error}")
 
     if not engine or not output_file.is_file() or output_file.stat().st_size < 300:
-        # A bare pip installation may not ship a system TTS executable. Keep
-        # the Story Reel usable as a subtitle-led video and disclose silence
-        # honestly; Docker always includes eSpeak NG.
         seconds = max(2.0, len(text.split()) / 2.0)
-        log("Piper/eSpeak не найдены: создаю тихую дорожку. Для речи используйте Docker или подключите Piper.")
+        log("Piper/eSpeak не найдены: создаю тихую дорожку.")
         run_command([
             ffmpeg_executable(), "-y", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
             "-t", f"{seconds:.2f}", "-c:a", "pcm_s16le", str(output_file),
         ], log)
-        engine = "Тихая дорожка — eSpeak/Piper не найден"
+        engine = "Тихая дорожка — синтезатор речи не найден"
 
     return engine
 
