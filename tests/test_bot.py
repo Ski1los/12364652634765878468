@@ -132,7 +132,13 @@ def test_telegram_bot_persistent_keyboard_and_commands(monkeypatch, tmp_path: Pa
     # Test clicking the "✦ Создать Story Reel" button
     sent.clear()
     bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "✦ Создать Story Reel"})
-    assert any("/story" in (call[1] or {}).get("text", "") for call in sent)
+    assert any("Story Reel" in (call[1] or {}).get("text", "") for call in sent)
+    assert bot.user_states.get(123) == "waiting_for_story_topic"
+
+    # User replies with topic without typing /story
+    sent.clear()
+    bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "поход в горы один зимой"})
+    assert 123 not in bot.user_states
 
     # Test conversational fallback
     sent.clear()

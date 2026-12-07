@@ -9,18 +9,48 @@ if [ ! -f .env ]; then
     cp .env.example .env
 fi
 
-# 2. Проверяем наличие токена Telegram бота
-if ! grep -q "^TELEGRAM_BOT_TOKEN=" .env || grep -q "^TELEGRAM_BOT_TOKEN=$" .env; then
-    if [ -z "$TELEGRAM_BOT_TOKEN" ]; then
-        echo ""
-        read -p "Введите токен вашего Telegram бота (от @BotFather): " user_token
-        if [ -n "$user_token" ]; then
+# 2. Проверяем наличие и валидность токена Telegram бота
+BOT_TOKEN=$(grep -E "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- | tr -d ' "\r\n'\''')
+
+if [ -z "$BOT_TOKEN" ] || [[ "$BOT_TOKEN" == *"123456789:ABC"* ]]; then
+    echo ""
+    echo "=========================================================================="
+    echo "⚠️  НАСТРОЙКА TELEGRAM БОТА"
+    echo "=========================================================================="
+    echo "Для работы бота требуется токен от @BotFather в Telegram."
+    echo "Если вы уже создали бота, вставьте полученный токен."
+    echo ""
+    read -p "👉 Вставьте токен вашего Telegram бота (или Enter, чтобы пропустить): " user_token
+    user_token=$(echo "$user_token" | tr -d ' "\r\n'\''')
+    if [ -n "$user_token" ]; then
+        BOT_TOKEN="$user_token"
+        if grep -q "^TELEGRAM_BOT_TOKEN=" .env; then
+            sed -i "s|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=$user_token|" .env
+        else
             echo "TELEGRAM_BOT_TOKEN=$user_token" >> .env
         fi
-    else
-        echo "TELEGRAM_BOT_TOKEN=$TELEGRAM_BOT_TOKEN" >> .env
     fi
 fi
+
+# Проверяем токен через Telegram API
+if [ -n "$BOT_TOKEN" ] && [[ "$BOT_TOKEN" != *"123456789:ABC"* ]]; then
+    echo "🔍 Проверяю связь с Telegram API..."
+    TG_CHECK=$(curl -s "https://api.telegram.org/bot${BOT_TOKEN}/getMe" || true)
+    if echo "$TG_CHECK" | grep -q '"ok":true'; then
+        BOT_NAME=$(echo "$TG_CHECK" | grep -o '"username":"[^"]*"' | cut -d '"' -f4)
+        echo "✅ Бот успешно авторизован в Telegram: @$BOT_NAME"
+    else
+        echo "❌ ОШИБКА: Telegram API отклонил токен! Проверьте токен в .env файле."
+        echo "   Ответ Telegram: $TG_CHECK"
+    fi
+else
+    echo "⚠️  ВНИМАНИЕ: TELEGRAM_BOT_TOKEN не задан! Бот не сможет отвечать в Telegram."
+    echo "   Вы можете в любое время указать токен в файле .env и перезапустить бота."
+fi
+
+# Синхронизируем .env в ./data для прямого доступа контейнеров
+mkdir -p "./data"
+cp .env "./data/.env" 2>/dev/null || true
 
 # 3. Автоматическое определение URL в GitHub Codespaces и настройка Telegram Mini App
 APP_URL=""

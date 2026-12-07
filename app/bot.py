@@ -169,6 +169,7 @@ class TelegramBot:
         db_file = (data_dir or Path(os.getenv("DATA_DIR", "./data"))) / "bot_users.db"
         self.users = UserStore(db_file)
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+        self.user_states: dict[int, str] = {}
 
     def get_main_keyboard(self) -> dict[str, Any]:
         """Persistent bottom reply keyboard with big tappable buttons that never disappear."""
@@ -196,7 +197,7 @@ class TelegramBot:
         try:
             me = self.call_tg("getMe")
             self.bot_username = me.get("result", {}).get("username", "")
-            print(f"[ClipLab Bot] Авторизован в Telegram как @{self.bot_username}")
+            print(f"[ClipLab Bot] ✅ Авторизован в Telegram как @{self.bot_username}", flush=True)
             commands = [
                 {"command": "start", "description": "🚀 Главное меню и клавиатура"},
                 {"command": "story", "description": "✦ Создать Story Reel (/story тема)"},
@@ -210,7 +211,8 @@ class TelegramBot:
             # Ensure the standard bottom-left menu button is always visible
             self.call_tg("setChatMenuButton", data={"menu_button": json.dumps({"type": "commands"})})
         except Exception as e:
-            print(f"[Menu Setup Warning] {e}", file=sys.stderr)
+            print(f"[ClipLab Bot Error] ❌ Ошибка подключения к Telegram: {e}", file=sys.stderr, flush=True)
+            print("[ClipLab Bot Error] Проверьте правильность токена от @BotFather в .env файле!", file=sys.stderr, flush=True)
 
     def call_tg(self, method: str, data: dict[str, Any] | None = None, files: dict[str, Any] | None = None) -> dict[str, Any]:
         url = f"{self.base_url}/{method}"
@@ -446,6 +448,28 @@ class TelegramBot:
 
     def handle_youtube_link(self, chat_id: int, url: str) -> None:
         self.executor.submit(self._async_youtube_task, chat_id, url)
+
+    def _async_telegram_video_task(self, chat_id: int, file_id: str, file_name: str) -> None:
+        try:
+            info = self.call_tg("getFile", data={"file_id": file_id})
+            file_path = info.get("result", {}).get("file_path")
+            if not file_path:
+                self.send_message(chat_id, "❌ Не удалось получить файл из Telegram.", reply_markup=self.get_main_keyboard())
+                return
+            download_url = f"https://api.telegram.org/file/bot{self.token}/{file_path}"
+            with self.session.get(download_url, stream=True, timeout=60) as r:
+                r.raise_for_status()
+                files = {"file": (file_name or "video.mp4", r.raw, "video/mp4")}
+                upload_resp = self.session.post(f"{self.api_url}/api/upload", files=files, timeout=60)
+                if not upload_resp.ok:
+                    self.send_message(chat_id, "❌ Ошибка загрузки видео в ClipLab.", reply_markup=self.get_main_keyboard())
+                    return
+                upload_data = upload_resp.json()
+                upload_url = upload_data.get("url")
+            self._async_youtube_task(chat_id, upload_url)
+        except Exception as err:
+            print(f"[TG Video Error] {err}", file=sys.stderr)
+            self.send_message(chat_id, f"❌ Ошибка обработки видеофайла: {err}", reply_markup=self.get_main_keyboard())
 
     def _async_youtube_task(self, chat_id: int, url: str) -> None:
         if not self.users.consume(chat_id, self.admin_id, free_mode=self.free_mode):
@@ -713,8 +737,44 @@ class TelegramBot:
                 )
             return
 
+        # Handle attached video or video document
+        video_obj = message.get("video")
+        if not video_obj and message.get("document", {}).get("mime_type", "").startswith("video/"):
+            video_obj = message.get("document")
+
+        if video_obj:
+            file_size = video_obj.get("file_size", 0)
+            file_name = video_obj.get("file_name", "video.mp4")
+            if file_size > 20 * 1024 * 1024:
+                self.send_message(
+                    chat_id,
+                    f"📁 <b>Видео «{esc(file_name)}» превышает лимит загрузки Telegram Bot API (20 МБ).</b>\n\n"
+                    "Для нарезки файлов любого размера (до 3.5 ГБ) откройте веб-приложение ClipLab и перетащите видео прямо в окно браузера:\n"
+                    "👉 Нажмите кнопку <b>«🚀 Открыть ClipLab Mini App»</b>",
+                    reply_markup=self.get_main_keyboard(),
+                )
+                return
+            else:
+                self.send_message(
+                    chat_id,
+                    f"📹 <b>Получено видео «{esc(file_name)}» ({round(file_size / 1024 / 1024, 1)} МБ)!</b>\n"
+                    "Скачиваю файл и запускаю нарезку на вирусные клипы…",
+                    reply_markup=self.get_main_keyboard(),
+                )
+                self.executor.submit(self._async_telegram_video_task, chat_id, video_obj.get("file_id"), file_name)
+                return
+
         if not text:
             return
+
+        # If user previously asked to create a story, take this text as topic
+        if self.user_states.get(chat_id) == "waiting_for_story_topic":
+            if not text.startswith("/"):
+                self.user_states.pop(chat_id, None)
+                self.handle_story_request(chat_id, text)
+                return
+            else:
+                self.user_states.pop(chat_id, None)
 
         parts = text.split()
         raw_cmd = parts[0].lower() if parts else ""
@@ -750,14 +810,30 @@ class TelegramBot:
             self.handle_youtube_link(chat_id, text)
         elif cmd == "/story" or text.startswith("/story"):
             topic = text[len("/story"):].strip()
-            self.handle_story_request(chat_id, topic)
+            if topic:
+                self.handle_story_request(chat_id, topic)
+            else:
+                self.user_states[chat_id] = "waiting_for_story_topic"
+                self.send_message(
+                    chat_id,
+                    "✨ <b>Создание вирусного Story Reel</b>\n\n"
+                    "💡 <b>Напишите тему для ролика прямо в ответном сообщении!</b>\n\n"
+                    "<i>Популярные примеры:</i>\n"
+                    "• <code>выживание в глухой тайге один против стаи волков</code>\n"
+                    "• <code>тайны заброшенного бункера в сибирской тайге</code>\n"
+                    "• <code>как обычный парень заработал первый миллион</code>",
+                    reply_markup=self.get_main_keyboard(),
+                )
         elif "story reel" in text.lower() or "создать story" in text.lower():
+            self.user_states[chat_id] = "waiting_for_story_topic"
             self.send_message(
                 chat_id,
-                "💡 <b>Как создать Story Reel:</b>\n"
-                "Отправьте команду <code>/story</code> и тему для ролика.\n\n"
-                "<i>Например:</i>\n"
-                "<code>/story выживание в глухой тайге один против волков</code>",
+                "✨ <b>Создание вирусного Story Reel</b>\n\n"
+                "💡 <b>Напишите тему для ролика прямо в ответном сообщении!</b>\n\n"
+                "<i>Популярные примеры:</i>\n"
+                "• <code>выживание в глухой тайге один против стаи волков</code>\n"
+                "• <code>тайны заброшенного бункера в сибирской тайге</code>\n"
+                "• <code>как обычный парень заработал первый миллион</code>",
                 reply_markup=self.get_main_keyboard(),
             )
         elif text.startswith("/setapp"):
@@ -840,15 +916,34 @@ class TelegramBot:
                 time.sleep(2.0)
 
 
+def get_bot_token() -> str:
+    raw = os.getenv("TELEGRAM_BOT_TOKEN", "").strip().strip("'\"")
+    if raw and not raw.startswith("123456789:ABC"):
+        return raw
+
+    search_paths = [Path("/data/.env"), Path("/data/env"), Path(".env")]
+    for p in search_paths:
+        if p.is_file():
+            try:
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line.startswith("TELEGRAM_BOT_TOKEN="):
+                        val = line.split("=", 1)[1].strip().strip("'\"")
+                        if val and not val.startswith("123456789:ABC") and not val.startswith("#"):
+                            return val
+            except Exception:
+                pass
+    return ""
+
+
 def main() -> None:
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    token = get_bot_token()
     if not token:
-        print("[ClipLab Bot] Ожидание TELEGRAM_BOT_TOKEN в .env файле... (укажите токен и перезапустите)", flush=True)
-        while True:
-            time.sleep(30)
-            token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-            if token:
-                break
+        print("[ClipLab Bot] ⚠️ TELEGRAM_BOT_TOKEN не задан! Бот ожидает токен в .env файле...", flush=True)
+        while not token:
+            time.sleep(5)
+            token = get_bot_token()
+        print("[ClipLab Bot] ✅ Токен обнаружен! Подключаюсь к Telegram...", flush=True)
 
     api_url = (os.getenv("CLIPLAB_API_URL") or os.getenv("API_URL") or "http://clipper:8000").strip()
     data_dir = Path(os.getenv("DATA_DIR", "./data"))
