@@ -64,13 +64,13 @@ mkdir -p "$BROLL_DIR"
 echo "Собираю и запускаю ClipLab Web UI и Telegram Bot 24/7..."
 docker compose --profile bot up -d --build
 
-# 7. Обновление yt-dlp и установка NodeJS внутри контейнера (решает проблему n-challenge на YouTube)
-echo "Обновляю yt-dlp и проверяю NodeJS в контейнере..."
-docker compose exec -T app pip install --no-cache-dir -U yt-dlp 2>/dev/null || true
-docker compose exec -T -u root app which node >/dev/null 2>&1 || {
+# 7. Обновление yt-dlp и установка NodeJS внутри контейнера clipper (решает проблему n-challenge на YouTube)
+echo "Обновляю yt-dlp и проверяю NodeJS в контейнере clipper..."
+docker compose exec -T clipper pip install --no-cache-dir -U yt-dlp 2>/dev/null || true
+docker compose exec -T -u root clipper which node >/dev/null 2>&1 || {
     echo "Устанавливаю NodeJS в контейнер для расшифровки YouTube сигнатур..."
-    docker compose exec -T -u root app apt-get update >/dev/null 2>&1 || true
-    docker compose exec -T -u root app apt-get install -y --no-install-recommends nodejs >/dev/null 2>&1 || true
+    docker compose exec -T -u root clipper apt-get update >/dev/null 2>&1 || true
+    docker compose exec -T -u root clipper apt-get install -y --no-install-recommends nodejs >/dev/null 2>&1 || true
 }
 
 # 8. Настройка меню Telegram бота для мгновенного запуска Mini App
@@ -81,6 +81,13 @@ if [ -n "$APP_URL" ] && [ -n "$BOT_TOKEN" ]; then
         -H "Content-Type: application/json" \
         -d "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"🚀 ClipLab App\",\"web_app\":{\"url\":\"${APP_URL}\"}}}" > /dev/null 2>&1 || true
 fi
+
+echo ""
+echo "Статус контейнеров:"
+docker compose ps
+echo ""
+echo "Логи Telegram бота:"
+docker compose logs --tail=6 bot || true
 
 echo ""
 echo "=========================================================================="

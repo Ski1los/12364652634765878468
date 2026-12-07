@@ -66,6 +66,7 @@ services:
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:-}
       WEBAPP_URL: ${WEBAPP_URL:-}
       CLIPLAB_API_URL: http://clipper:8000
+      DATA_DIR: /data
     depends_on:
       - clipper
     dns:

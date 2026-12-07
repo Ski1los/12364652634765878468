@@ -170,8 +170,19 @@ class TelegramBot:
         try:
             me = self.call_tg("getMe")
             self.bot_username = me.get("result", {}).get("username", "")
-        except Exception:
-            pass
+            print(f"[ClipLab Bot] Авторизован в Telegram как @{self.bot_username}")
+            commands = [
+                {"command": "start", "description": "🚀 Главное меню и баланс"},
+                {"command": "story", "description": "✦ Создать Story Reel (например: /story выживание в лесу)"},
+                {"command": "balance", "description": "⭐️ Баланс и VIP статус"},
+                {"command": "ref", "description": "🎁 Партнёрская ссылка (+3 бесплатных видео)"},
+                {"command": "library", "description": "📚 Готовые ролики в библиотеке"},
+                {"command": "app", "description": "📱 Открыть Mini App в Telegram"},
+                {"command": "help", "description": "ℹ Помощь и инструкции"},
+            ]
+            self.call_tg("setMyCommands", data={"commands": json.dumps(commands)})
+        except Exception as e:
+            print(f"[Menu Setup Warning] {e}", file=sys.stderr)
         if self.webapp_url:
             try:
                 self.call_tg(
@@ -179,7 +190,7 @@ class TelegramBot:
                     data={
                         "menu_button": json.dumps({
                             "type": "web_app",
-                            "text": "ClipLab App",
+                            "text": "🚀 ClipLab App",
                             "web_app": {"url": self.webapp_url},
                         })
                     },
@@ -762,3 +773,21 @@ class TelegramBot:
             except Exception as e:
                 print(f"[Polling Error] {e}", file=sys.stderr)
                 time.sleep(2.0)
+
+
+def main() -> None:
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        print("[ClipLab Bot] ОШИБКА: TELEGRAM_BOT_TOKEN не задан в .env файле!", file=sys.stderr)
+        sys.exit(1)
+
+    api_url = (os.getenv("CLIPLAB_API_URL") or os.getenv("API_URL") or "http://clipper:8000").strip()
+    data_dir = Path(os.getenv("DATA_DIR", "./data"))
+
+    print(f"[ClipLab Bot] Запуск бота с API сервером: {api_url}")
+    bot = TelegramBot(token=token, api_url=api_url, data_dir=data_dir)
+    bot.run_polling()
+
+
+if __name__ == "__main__":
+    main()
