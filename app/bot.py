@@ -162,6 +162,31 @@ class UserStore:
             return [row[0] for row in conn.execute("SELECT user_id FROM users").fetchall()]
 
 
+def extract_duration_and_topic(text: str) -> tuple[int, str]:
+    """Extract requested duration in seconds and cleaned topic from user input (e.g. '90 секунд выживание в тайге')."""
+    dur = 60  # Default to 60s
+    dur_match = re.search(r'(?:на\s+)?(\d{1,3}(?:\.\d+)?)\s*(?:сек(?:унд[ыа]?)?|sec(?:onds?)?|s\b|мин(?:ут[ыа]?)?|m\b)', text, re.IGNORECASE)
+    cleaned_topic = text
+    if dur_match:
+        val_str = dur_match.group(1)
+        unit = dur_match.group(0).lower()
+        try:
+            val = float(val_str)
+            if "мин" in unit or "m" in unit:
+                dur = int(val * 60)
+            else:
+                dur = int(val)
+            dur = max(20, min(180, dur))
+            cleaned_topic = text[:dur_match.start()] + text[dur_match.end():]
+            cleaned_topic = re.sub(r'\s+', ' ', cleaned_topic).strip()
+            cleaned_topic = re.sub(r'^(?:про|о|об|на)\s+', '', cleaned_topic, flags=re.IGNORECASE).strip()
+        except ValueError:
+            pass
+    if not cleaned_topic or len(cleaned_topic) < 3:
+        cleaned_topic = text.strip()
+    return dur, cleaned_topic
+
+
 class TelegramBot:
     def __init__(self, token: str, api_url: str = "http://localhost:8000", data_dir: Path | None = None):
         self.token = clean_token(token)
@@ -593,11 +618,15 @@ class TelegramBot:
     def handle_story_request(self, chat_id: int, topic: str) -> None:
         self.executor.submit(self._async_story_task, chat_id, topic)
 
-    def _async_story_task(self, chat_id: int, topic: str) -> None:
-        if len(topic) < 6:
+    def _async_story_task(self, chat_id: int, raw_topic: str) -> None:
+        duration, topic = extract_duration_and_topic(raw_topic)
+        if len(topic) < 4:
+            topic = raw_topic
+
+        if len(topic) < 4:
             self.send_message(
                 chat_id,
-                "ℹ <b>Укажите тему подробнее</b> (минимум 6 символов).\nПример: <code>/story выживание в тайге один против волков</code>",
+                "ℹ <b>Укажите тему подробнее</b> (минимум 4 символа).\nПример: <code>/story 90 секунд выживание в тайге один против волков</code>",
                 reply_markup=self.get_main_keyboard(),
             )
             return
@@ -612,7 +641,7 @@ class TelegramBot:
 
         status_msg_id = self.send_message(
             chat_id,
-            "✦ <b>Создаю Story Reel:</b> нейросеть пишет сценарий, синтезирует озвучку и собирает видеоряд…",
+            f"✦ <b>Создаю Story Reel ({duration} сек):</b> нейросеть пишет сценарий на {duration}с, синтезирует студийный женский голос и генерирует живую анимированную doodle-сцену…",
             reply_markup=self.get_main_keyboard(),
         )
         try:
@@ -622,14 +651,14 @@ class TelegramBot:
                     "topic": topic,
                     "story_kind": "fictional",
                     "language": "ru",
-                    "duration_seconds": 45,
-                    "visual_style": "cinematic",
+                    "duration_seconds": duration,
+                    "visual_style": "stickman",
                     "render_height": 720,
                     "background_music": "lofi",
                     "ai_disclosure_confirmed": True,
                     "cloud_processing_allowed": True,
                 },
-                timeout=15,
+                timeout=25,
             )
             if not resp.ok:
                 err = resp.json().get("detail", "Ошибка запуска Story")

@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any, Callable
 
@@ -37,7 +38,7 @@ PALETTES = [
 
 # Story Reel motion defaults: a slow Ken Burns zoom plus soft crossfades turn the
 # scene cards into an actual video instead of a static slideshow.
-STORY_FPS = 30
+STORY_FPS = 20
 CROSSFADE_SECONDS = 0.6
 KEN_BURNS_ZOOM = 0.12
 CARD_OVERSAMPLE = 2  # cards are rendered at 2x so the zoom stays sharp and smooth
@@ -63,43 +64,46 @@ def _extract_json(text: str) -> object | None:
 
 
 def _story_prompt(job: dict[str, Any]) -> str:
-    language = "русском" if job["language"] == "ru" else "English"
+    language = "русском языке" if job["language"] == "ru" else f"language {job['language']}"
     kind = {
-        "fictional": "оригинальная художественная мини-история, прямо помеченная как вымышленная",
-        "inspiration": "оригинальная вдохновляющая история без обещаний успеха, заработка или результата",
-        "curiosity": "оригинальный развлекательный сценарий с безопасным вымышленным допущением; не выдавай его за новость или факт",
-    }[job["story_kind"]]
-    style = {
-        "stickman": "динамичные анимированные персонажи и скетч-дудлы",
-        "cinematic": "кинематографичный",
-        "comic": "живой и ироничный",
-        "minimal": "спокойный минималистичный",
-    }.get(job.get("visual_style"), "динамичные анимированные персонажи")
-    return f"""Ты сценарист коротких вертикальных видео. Напиши на {language} {kind}.
-Тема пользователя: {job['topic']!r}
-Целевая длительность озвучки: около {job['duration_seconds']} секунд. Визуальный тон: {style}.
+        "fictional": "захватывающий приключенческий сценарий выживания от первого лица",
+        "inspiration": "оригинальный вдохновляющий сценарий",
+        "curiosity": "оригинальный развлекательный сценарий",
+    }.get(job.get("story_kind"), "захватывающий приключенческий сценарий выживания от первого лица")
+    duration = int(job.get("duration_seconds", 60))
+    target_words = int(duration * 2.2)
+    min_scenes = 6 if duration <= 45 else 8 if duration <= 60 else 10
+    words_per_scene = target_words // min_scenes
 
-Правила безопасности и качества:
-- Всё должно быть оригинальным. Не пересказывай чужие посты, фильмы, книги или ролики.
-- Не используй реальных людей, бренды, обвинения, медицинские/финансовые/юридические советы и не обещай заработок.
-- Не маскируй вымысел под реальную новость или личный опыт. Не используй манипулятивные «гарантированно вирусно» обещания.
-- Начни с интригующей, но честной первой фразы. Закончи мягким призывом к комментарию, без давления.
-- Текст должен быть готов для синтеза речи: короткие ясные предложения, без markdown и без эмодзи в narration.
+    return f"""Ты сценарист вирусных коротких видео (YouTube Shorts / TikTok / Reels в жанре динамичной doodle/stickman анимации).
+Напиши на {language} {kind}.
+Тема: {job['topic']!r}
+Целевая длительность видео: РОВНО {duration} секунд.
+ВНИМАНИЕ: Суммарно во всех сценах текста озвучки (поле narration) ДОЛЖНО БЫТЬ НЕ МЕНЕЕ {target_words} СЛОВ!
+
+Каждая сцена должна содержать от {max(15, words_per_scene - 5)} до {words_per_scene + 10} слов подробного, интригующего повествования от первого лица (звуки, холод, адреналин, тактика выживания, эмоции), чтобы суммарная озвучка длилась ровно {duration} секунд.
+
+Нужно ровно {min_scenes} сцен с динамичными действиями:
+1. explore (разведка местности, холод, осознание опасности)
+2. craft (срочная постройка укрытия, рубка веток топором)
+3. campfire (разведение костра, борьба за спасительное тепло)
+4. danger (ночь, светящиеся глаза волков в темноте, защита факелом)
+5. survive (рассвет, отступление хищников, облегчение)
+6. triumph (сигнальный дым, вертолет спасателей, триумф воли)
 
 Верни ТОЛЬКО валидный JSON-объект:
 {{
- "title":"короткий заголовок до 70 символов",
- "titles":["3 честных варианта заголовка до 70 символов"],
- "hook":"первая фраза до 110 символов",
- "description":"описание для публикации до 280 символов с пометкой AI-assisted / создано с помощью ИИ",
- "platform_captions":{{"youtube_shorts":"подпись до 180 символов","tiktok":"подпись до 180 символов","instagram_reels":"подпись до 180 символов"}},
- "hashtags":["#тег1","#тег2","#тег3"],
+ "title":"короткий кликабельный заголовок до 70 символов",
+ "titles":["3 варианта заголовка"],
+ "hook":"первая интригующая фраза до 110 символов",
+ "description":"описание для публикации до 280 символов с пометкой AI-assisted",
+ "platform_captions":{{"youtube_shorts":"подпись","tiktok":"подпись","instagram_reels":"подпись"}},
+ "hashtags":["#выживание","#тайга","#shorts"],
  "disclosure":"Создано с помощью ИИ; история вымышленная.",
  "scenes":[
-   {{"narration":"текст для озвучки", "on_screen_text":"2–8 слов на экране", "visual_prompt":"описание абстрактной безопасной сцены без реальных людей"}}
+   {{"narration":"подробный текст озвучки на {words_per_scene} слов", "on_screen_text":"2–6 слов на экране", "visual_prompt":"описание сцены", "action":"explore"}}
  ]
-}}
-Нужно 6–9 сцен. Каждая сцена — 2–4 коротких предложения (примерно 18–35 слов narration), чтобы суммарная озвучка попадала в целевую длительность."""
+}}"""
 
 
 def _local_template_script(job: dict[str, Any], log: Log) -> dict[str, Any]:
@@ -108,11 +112,9 @@ def _local_template_script(job: dict[str, Any], log: Log) -> dict[str, Any]:
     This is an editorial template rather than a hidden AI model: it keeps the
     feature operational on a clean modest PC and never transmits the topic.
     """
-    topic = _as_text(job.get("topic"), 180, "a small change")
+    topic = _as_text(job.get("topic"), 180, "выживание в тайге")
     is_russian = job.get("language") == "ru"
-    duration = int(job.get("duration_seconds", 45))
-    # Local TTS reads at roughly two words per second; asking for enough words is
-    # what actually makes the finished reel last as long as the user picked.
+    duration = int(job.get("duration_seconds", 60))
     target_words = int(duration * (2.2 if is_russian else 2.4))
     is_survival = any(k in topic.lower() for k in [
         "выживан", "лес", "тайг", "остров", "бункер", "апокалипсис", "дикий", "поход", "хищник",
@@ -122,21 +124,75 @@ def _local_template_script(job: dict[str, Any], log: Log) -> dict[str, Any]:
         kind = {"fictional": "вымышленная история", "inspiration": "вымышленная вдохновляющая история", "curiosity": "вымышленная лёгкая загадка"}.get(job.get("story_kind"), "вымышленная история")
         if is_survival:
             scenes = [
-                {"narration": f"Связь оборвалась, а компас сошел с ума. Я остался один в глухой дикой тайге, и до темноты оставалось всего два часа.", "on_screen_text": "ОДИН В ДИКОЙ ТАЙГЕ", "visual_prompt": "Густой хвойный лес, разведка местности", "action": "explore"},
-                {"narration": "Главное правило выживания — сухое укрытие до заката. Из поваленных еловых жердей и лапника я начал спешно рубить шалаш.", "on_screen_text": "ПОСТРОЙКА УКРЫТИЯ", "visual_prompt": "Рубка веток, постройка шалаша", "action": "craft"},
-                {"narration": "Мороз ударил мгновенно. С трудом выбив искру из кремня в сухой мох, я раздул крошечный огонёк в жаркий спасительный костёр.", "on_screen_text": "СПАСИТЕЛЬНЫЙ ОГОНЬ", "visual_prompt": "Жаркий ночной костер, искры в небо", "action": "campfire"},
-                {"narration": "В два часа ночи в темноте за деревьями вспыхнули желтые глаза волчьей стаи. Я выхватил пылающий факел и шагнул вперед.", "on_screen_text": "ХИЩНИКИ В ТЕМНОТЕ!", "visual_prompt": "Светящиеся глаза в чаще, пылающий факел", "action": "danger"},
-                {"narration": "Огонь защитил лагерь от клыков. На рассвете хищники отступили, и сквозь верхушки елей пробились первые лучи солнца.", "on_screen_text": "ПЕРВЫЙ РАССВЕТ", "visual_prompt": "Утренний туман, тлеющие угли", "action": "survive"},
-                {"narration": "Я подбросил сырой мох, подняв столб густого сигнального дыма. В небе раздался спасительный гул вертолета — я выжил!", "on_screen_text": "СИГНАЛ И СПАСЕНИЕ!", "visual_prompt": "Столб дыма, сигнал спасателям", "action": "triumph"},
-                {"narration": "Никогда не сдавайтесь, даже когда вокруг дикая тьма. Сохраняйте эту историю и напишите в комментариях, как вы поступили бы на моем месте.", "on_screen_text": "А ВЫ БЫ ВЫЖИЛИ?", "visual_prompt": "Призыв к диалогу о выживании", "action": "triumph"},
-                {"narration": "В дикой природе побеждает тот, кто не теряет самообладания ни на секунду. До встречи в новых испытаниях!", "on_screen_text": "ПОБЕДА ВОЛИ", "visual_prompt": "Финал истории", "action": "triumph"},
+                {
+                    "narration": f"Связь оборвалась, а компас сошел с ума. Я остался один в глухой дикой тайге наедине с ледяным холодом. До ближайшего жилья сорок километров непроходимых болот и бурелома, а до заката оставалось меньше двух часов, и мороз стремительно крепчал.",
+                    "on_screen_text": "ОДИН В ДИКОЙ ТАЙГЕ",
+                    "visual_prompt": "Густой хвойный лес, разведка местности",
+                    "action": "explore",
+                },
+                {
+                    "narration": "Главное правило выживания в мороз — сухое укрытие до темноты. Схватив походный топор, я начал спешно рубить еловые жерди и вязать каркас аварийного шалаша. Плотные слои пахучего лапника закрыли щели от свирепого ветра, сохраняя драгоценное тепло.",
+                    "on_screen_text": "ПОСТРОЙКА УКРЫТИЯ",
+                    "visual_prompt": "Рубка веток, постройка шалаша",
+                    "action": "craft",
+                },
+                {
+                    "narration": "Мороз ударил мгновенно, сковывая дыхание. Дрожащими пальцами я с трудом высек искру из кремня на сухой мох и бересту. Крошечный огонёк зашипел, взметнулся ввысь и превратился в ревущий спасительный костёр, разгоняя зловещую тьму вековых сосен.",
+                    "on_screen_text": "СПАСИТЕЛЬНЫЙ ОГОНЬ",
+                    "visual_prompt": "Жаркий ночной костер, искры в небо",
+                    "action": "campfire",
+                },
+                {
+                    "narration": "В два часа ночи за чертой света хрустнула ветка. В темноте вспыхнули фосфорные глаза волчьей стаи, окружившей стоянку. Сердце заколотилось, но паника — верная гибель. Я выхватил пылающий смоляной факел, закричал во весь голос и шагнул вперед, отгоняя хищников огненной стеной.",
+                    "on_screen_text": "ХИЩНИКИ В ТЕМНОТЕ!",
+                    "visual_prompt": "Светящиеся глаза в чаще, пылающий факел",
+                    "action": "danger",
+                },
+                {
+                    "narration": "Огонь и стойкость спасли лагерь от клыков. Всю долгую ночь я подбрасывал смолистые поленья, не смыкая глаз. И вот, сквозь морозные кроны вековых сосен наконец пробились первые золотистые лучи рассвета — волки отступили в глубь тайги, оставив меня в живых!",
+                    "on_screen_text": "ПЕРВЫЙ РАССВЕТ",
+                    "visual_prompt": "Утренний туман, тлеющие угли",
+                    "action": "survive",
+                },
+                {
+                    "narration": "Собрав последние силы, я бросил в угли сырой мох, подняв к небу высокий столб густого сигнального дыма. Вскоре морозную тишину разорвал долгожданный гул спасательного вертолета. Я выжил назло стихии и победил дикую тайгу!",
+                    "on_screen_text": "СИГНАЛ И СПАСЕНИЕ!",
+                    "visual_prompt": "Столб дыма, сигнал спасателям",
+                    "action": "triumph",
+                },
             ]
+            if duration >= 60:
+                scenes.extend([
+                    {
+                        "narration": "Этот жестокий поединок с природой доказал: человек сильнее любого мороза и страха, если сохраняет ясный рассудок и железную волю. Главное — никогда не опускать руки, даже когда кажется, что надежды нет.",
+                        "on_screen_text": "А ВЫ БЫ ВЫЖИЛИ?",
+                        "visual_prompt": "Призыв к диалогу о выживании",
+                        "action": "triumph",
+                    },
+                    {
+                        "narration": "Сохраняйте эту историю себе и напишите в комментариях, как бы вы действовали, оказавшись в глухой тайге один на один с дикими зверями. Подписывайтесь, чтобы не пропустить новые испытания!",
+                        "on_screen_text": "ПОБЕДА ВОЛИ",
+                        "visual_prompt": "Финал истории",
+                        "action": "triumph",
+                    },
+                ])
             title = _as_text(f"{topic}: 24 часа на грани", 70, "Выживание в тайге")
             description = f"Захватывающая история выживания на тему «{topic}». Шалаш, огонь, схватка с ночью и спасение!"
             tags = ["#выживание", "#тайга", "#shorts", "#приключения", "#истории"]
             disclosure = "Оригинальная вымышленная история выживания. Создано с помощью ИИ."
-            filler = "Каждая секунда в диких условиях решает всё. Главное — сохранять ясный разум и не отпускать надежду."
             titles = [title, "Один против дикой природы", "Ночь среди волков: как я выжил"]
+            expansions = [
+                "Ледяной ветер пронизывал до костей, а мороз сковывал каждое движение.",
+                "Снег предательски скрипел под сапогами, напоминая, что до темноты времени почти не осталось.",
+                "Каждый удар топора отдавался эхом по спящей тайге, приближая спасение.",
+                "Сухие еловые ветви плотно перекрыли доступ свирепому ветру, сохраняя драгоценное тепло.",
+                "Спасительные языки пламени жадно поглощали бересту, отбрасывая пляшущие тени на вековые сосны.",
+                "В непроглядной темноте за деревьями послышался глухой предупреждающий рык.",
+                "Сердце колотилось в бешеном ритме, когда огонь факела встал непреодолимой стеной между мной и стаей.",
+                "С первыми золотыми лучами солнца ледяной морок наконец рассеялся, подарив второй шанс на жизнь.",
+                "Густой белый дым сигнального костра поднимался ровной стрелой прямо в ясное утреннее небо.",
+                "Этот урок дикой природы доказал: человек способен выстоять в любых испытаниях."
+            ]
         else:
             scenes = [
                 {"narration": f"Однажды вечером герой подумал о теме «{topic}» и заметил маленькую деталь, которую раньше пропускал.", "on_screen_text": "Одна деталь", "visual_prompt": "Тихая абстрактная комната и луч света", "action": "explore"},
@@ -152,8 +208,13 @@ def _local_template_script(job: dict[str, Any], log: Log) -> dict[str, Any]:
             description = f"Оригинальная {kind} на тему «{topic}». Сценарий собран локально по прозрачному шаблону; проверьте его перед публикацией."
             tags = ["#оригинальнаяистория", "#shorts", "#локальныйконтент"]
             disclosure = "Оригинальная вымышленная история. Сценарий собран локально по шаблону; проверьте материал перед публикацией."
-            filler = "Это не совет и не обещание результата. Просто спокойная пауза, чтобы выбрать свой следующий шаг."
             titles = [title, "Одна деталь меняет ход истории", "Маленький шаг без громких обещаний"]
+            expansions = [
+                "Каждая секунда в диких условиях решает всё. Главное — сохранять ясный разум и не отпускать надежду.",
+                "Иногда нужно просто остановиться и прислушаться к тому, что происходит вокруг.",
+                "Даже небольшое усилие может переломить ход событий в самый неожиданный момент.",
+                "Этот опыт останется ценным уроком на всю жизнь.",
+            ]
     else:
         kind = {"fictional": "fictional story", "inspiration": "fictional reflective story", "curiosity": "fictional light mystery"}.get(job.get("story_kind"), "fictional story")
         scenes = [
@@ -170,14 +231,27 @@ def _local_template_script(job: dict[str, Any], log: Log) -> dict[str, Any]:
         description = f"An original {kind} about {topic}. The script was assembled locally with a transparent template; review it before publishing."
         tags = ["#originalstory", "#shorts", "#localcreator"]
         disclosure = "Original fictional story. The script was assembled locally from a template; review it before publishing."
-        filler = "This is not advice or a promise of results. It is simply a calm pause before choosing a next step."
         titles = [title, "One small detail changes the story", "A quiet next step"]
+        expansions = [
+            "Every second in the wilderness counts. Keeping a calm mind makes all the difference.",
+            "A small careful step forward changes the course of the journey.",
+            "The lesson stayed clear: resilience and patience overcome every obstacle.",
+        ]
 
-    scene_count = 6 if duration <= 45 else 7 if duration <= 60 else 8
+    scene_count = 6 if duration <= 45 else 8 if duration <= 60 else 10
+    while len(scenes) < scene_count:
+        last = scenes[-1]
+        scenes.append({
+            "narration": last["narration"],
+            "on_screen_text": last["on_screen_text"],
+            "visual_prompt": last["visual_prompt"],
+            "action": last.get("action", "triumph"),
+        })
     scenes = scenes[:scene_count]
     filler_index = 0
-    while sum(len(scene["narration"].split()) for scene in scenes) < target_words:
-        scenes[filler_index % len(scenes)]["narration"] += " " + filler
+    while sum(len(scene["narration"].split()) for scene in scenes) < target_words and filler_index < len(expansions) * 4:
+        s = scenes[filler_index % len(scenes)]
+        s["narration"] = s["narration"].rstrip(".") + ". " + expansions[filler_index % len(expansions)]
         filler_index += 1
     log("Локальный сценарный конструктор собрал оригинальный черновик без LLM и без передачи темы в сеть.")
     captions = {platform: description for platform in ("youtube_shorts", "tiktok", "instagram_reels")}
@@ -214,8 +288,8 @@ def generate_script(job: dict[str, Any], settings: Settings, log: Log) -> dict[s
         if not isinstance(data, dict):
             raise PipelineError("Локальная LLM вернула сценарий не в JSON-формате.")
         raw_scenes = data.get("scenes")
-        if not isinstance(raw_scenes, list) or not 4 <= len(raw_scenes) <= 10:
-            raise PipelineError("Сценарий должен содержать от 4 до 10 сцен.")
+        if not isinstance(raw_scenes, list) or not 4 <= len(raw_scenes) <= 12:
+            raise PipelineError("Сценарий должен содержать от 4 до 12 сцен.")
         scenes: list[dict[str, str]] = []
         for item in raw_scenes:
             if not isinstance(item, dict):
@@ -231,6 +305,27 @@ def generate_script(job: dict[str, Any], settings: Settings, log: Log) -> dict[s
             })
         if len(scenes) < 4:
             raise PipelineError("В сгенерированном сценарии слишком мало текста.")
+
+        # Ensure narration words match duration target
+        duration = int(job.get("duration_seconds", 60))
+        target_words = int(duration * (2.2 if job.get("language") == "ru" else 2.4))
+        expansions = [
+            "Ледяной ветер пронизывал до костей, а мороз сковывал каждое движение.",
+            "Снег предательски скрипел под сапогами, напоминая, что до темноты времени почти не осталось.",
+            "Каждый удар топора отдавался эхом по спящей тайге, приближая спасение.",
+            "Сухие еловые ветви плотно перекрыли доступ свирепому ветру, сохраняя драгоценное тепло.",
+            "Спасительные языки пламени жадно поглощали бересту, отбрасывая пляшущие тени на вековые сосны.",
+            "В непроглядной темноте за деревьями послышался глухой предупреждающий рык.",
+            "Сердце колотилось в бешеном ритме, когда огонь факела встал непреодолимой стеной между мной и стаей.",
+            "С первыми золотыми лучами солнца ледяной морок наконец рассеялся, подарив второй шанс на жизнь.",
+            "Густой белый дым сигнального костра поднимался ровной стрелой прямо в ясное утреннее небо.",
+            "Этот урок дикой природы доказал: человек способен выстоять в любых испытаниях."
+        ]
+        exp_idx = 0
+        while sum(len(s["narration"].split()) for s in scenes) < int(target_words * 0.95) and exp_idx < len(expansions) * 4:
+            s = scenes[exp_idx % len(scenes)]
+            s["narration"] = s["narration"].rstrip(".") + ". " + expansions[exp_idx % len(expansions)]
+            exp_idx += 1
     except Exception as error:
         log(f"{location} LLM недоступна или вернула ошибку ({error}). Переключаюсь на проверенный локальный сценарный шаблон…")
         return _local_template_script(job, log)
@@ -420,6 +515,90 @@ def _draw_speech_bubble(
     )
 
 
+def _draw_vector_exclamation(draw: ImageDraw.ImageDraw, x: int, y: int, scale: float, color: str = "#ef4444") -> None:
+    w = max(3, int(6 * scale))
+    draw.line([(x, y), (x, y + int(24 * scale))], fill=color, width=w)
+    draw.ellipse((x - w // 2, y + int(30 * scale), x + w // 2, y + int(30 * scale) + w), fill=color)
+
+
+def _draw_vector_star(draw: ImageDraw.ImageDraw, cx: int, cy: int, r: int, color: str = "#fef08a") -> None:
+    points = []
+    for i in range(8):
+        rad = i * math.pi / 4
+        dist = r if i % 2 == 0 else r * 0.4
+        points.append((cx + math.sin(rad) * dist, cy - math.cos(rad) * dist))
+    draw.polygon(points, fill=color)
+
+
+def _draw_beanie(draw: ImageDraw.ImageDraw, cx: int, cy: int, head_r: int, scale: float, color: str = "#ea580c") -> None:
+    draw.polygon([
+        (cx - head_r - int(4 * scale), cy - int(8 * scale)),
+        (cx + head_r + int(4 * scale), cy - int(8 * scale)),
+        (cx + int(24 * scale), cy - head_r - int(28 * scale)),
+        (cx - int(24 * scale), cy - head_r - int(28 * scale)),
+    ], fill=color)
+    draw.rounded_rectangle([
+        cx - head_r - int(6 * scale), cy - int(18 * scale),
+        cx + head_r + int(6 * scale), cy - int(6 * scale),
+    ], radius=int(6 * scale), fill="#c2410c")
+    draw.ellipse((cx - int(12 * scale), cy - head_r - int(38 * scale), cx + int(12 * scale), cy - head_r - int(18 * scale)), fill="#fb923c")
+
+
+def _draw_doodle_face(draw: ImageDraw.ImageDraw, cx: int, cy: int, head_r: int, scale: float, emotion: str = "determined", phase: float = 0.0) -> None:
+    draw.ellipse((cx - head_r - int(3 * scale), cy - head_r - int(3 * scale), cx + head_r + int(3 * scale), cy + head_r + int(3 * scale)), fill="#090d16")
+    draw.ellipse((cx - head_r, cy - head_r, cx + head_r, cy + head_r), fill="#ffffff")
+
+    is_blink = phase > 0 and (int(phase * 10) % 28 in (0, 1))
+    eye_y = cy - int(4 * scale)
+
+    if is_blink:
+        draw.line([(cx - int(20 * scale), eye_y), (cx - int(6 * scale), eye_y)], fill="#090d16", width=max(2, int(4 * scale)))
+        draw.line([(cx + int(6 * scale), eye_y), (cx + int(20 * scale), eye_y)], fill="#090d16", width=max(2, int(4 * scale)))
+    elif emotion == "scared":
+        draw.ellipse((cx - int(22 * scale), eye_y - int(12 * scale), cx - int(4 * scale), eye_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(3 * scale)))
+        draw.ellipse((cx + int(4 * scale), eye_y - int(12 * scale), cx + int(22 * scale), eye_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(3 * scale)))
+        draw.ellipse((cx - int(15 * scale), eye_y - int(3 * scale), cx - int(11 * scale), eye_y + int(3 * scale)), fill="#090d16")
+        draw.ellipse((cx + int(11 * scale), eye_y - int(3 * scale), cx + int(15 * scale), eye_y + int(3 * scale)), fill="#090d16")
+        draw.ellipse((cx - int(14 * scale), cy + int(10 * scale), cx + int(14 * scale), cy + int(30 * scale)), fill="#e11d48", outline="#090d16", width=2)
+        sweat_offset = int((phase * 40 * scale) % (35 * scale)) if phase > 0 else 0
+        draw.ellipse((cx + int(28 * scale), cy - int(16 * scale) + sweat_offset, cx + int(38 * scale), cy - int(6 * scale) + sweat_offset), fill="#38bdf8")
+    elif emotion == "victory":
+        draw.arc((cx - int(22 * scale), eye_y - int(10 * scale), cx - int(6 * scale), eye_y + int(10 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
+        draw.arc((cx + int(6 * scale), eye_y - int(10 * scale), cx + int(22 * scale), eye_y + int(10 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
+        draw.ellipse((cx - int(30 * scale), cy + int(4 * scale), cx - int(18 * scale), cy + int(14 * scale)), fill="#f43f5e")
+        draw.ellipse((cx + int(18 * scale), cy + int(4 * scale), cx + int(30 * scale), cy + int(14 * scale)), fill="#f43f5e")
+        draw.arc((cx - int(18 * scale), cy + int(6 * scale), cx + int(18 * scale), cy + int(24 * scale)), 10, 170, fill="#090d16", width=max(2, int(4 * scale)))
+    elif emotion == "relieved":
+        draw.arc((cx - int(20 * scale), eye_y - int(8 * scale), cx - int(6 * scale), eye_y + int(8 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
+        draw.arc((cx + int(6 * scale), eye_y - int(8 * scale), cx + int(20 * scale), eye_y + int(8 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
+        draw.ellipse((cx - int(28 * scale), cy + int(4 * scale), cx - int(18 * scale), cy + int(14 * scale)), fill="#f43f5e")
+        draw.ellipse((cx + int(18 * scale), cy + int(4 * scale), cx + int(28 * scale), cy + int(14 * scale)), fill="#f43f5e")
+        draw.arc((cx - int(14 * scale), cy + int(8 * scale), cx + int(14 * scale), cy + int(20 * scale)), 10, 170, fill="#090d16", width=max(2, int(3 * scale)))
+    else:
+        draw.ellipse((cx - int(20 * scale), eye_y - int(10 * scale), cx - int(6 * scale), eye_y + int(12 * scale)), fill="#090d16")
+        draw.ellipse((cx + int(6 * scale), eye_y - int(10 * scale), cx + int(20 * scale), eye_y + int(12 * scale)), fill="#090d16")
+        draw.ellipse((cx - int(16 * scale), eye_y - int(7 * scale), cx - int(11 * scale), eye_y - int(2 * scale)), fill="#ffffff")
+        draw.ellipse((cx + int(10 * scale), eye_y - int(7 * scale), cx + int(15 * scale), eye_y - int(2 * scale)), fill="#ffffff")
+        draw.ellipse((cx - int(30 * scale), cy + int(4 * scale), cx - int(18 * scale), cy + int(14 * scale)), fill="#f43f5e")
+        draw.ellipse((cx + int(18 * scale), cy + int(4 * scale), cx + int(30 * scale), cy + int(14 * scale)), fill="#f43f5e")
+        mouth_talk = int(abs(math.sin(phase * 13.0)) * 9 * scale) if phase > 0 else 0
+        if mouth_talk > 2:
+            draw.ellipse((cx - int(10 * scale), cy + int(8 * scale), cx + int(10 * scale), cy + int(8 * scale) + mouth_talk), fill="#e11d48", outline="#090d16", width=2)
+        else:
+            draw.arc((cx - int(15 * scale), cy + int(8 * scale), cx + int(15 * scale), cy + int(22 * scale)), 10, 170, fill="#090d16", width=max(2, int(3 * scale)))
+
+
+def _draw_jacket_torso(draw: ImageDraw.ImageDraw, cx: int, neck_y: int, hip_y: int, scale: float, color: str = "#ea580c") -> None:
+    draw.polygon([
+        (cx - int(30 * scale), neck_y + int(6 * scale)),
+        (cx + int(30 * scale), neck_y + int(6 * scale)),
+        (cx + int(36 * scale), hip_y),
+        (cx - int(36 * scale), hip_y),
+    ], fill=color, outline="#090d16", width=max(2, int(4 * scale)))
+    draw.line([(cx, neck_y + int(6 * scale)), (cx, hip_y)], fill="#c2410c", width=max(2, int(3 * scale)))
+    draw.line([(cx - int(14 * scale), neck_y + int(6 * scale)), (cx, neck_y + int(14 * scale)), (cx + int(14 * scale), neck_y + int(6 * scale))], fill="#ffffff", width=max(2, int(3 * scale)))
+
+
 def _draw_character(
     draw: ImageDraw.ImageDraw,
     cx: int,
@@ -431,114 +610,70 @@ def _draw_character(
     dark: str,
     phase: float = 0.0,
 ) -> None:
-    """Draw an expressive cartoon doodle / stickman character with distinct poses, animated breathing, and talking."""
-    r = int(50 * scale)
+    """Draw an expressive cartoon doodle character with distinct poses, animated breathing, and talking."""
+    head_r = int(45 * scale)
     bob_y = int(math.sin(phase * 4.5) * 6 * scale) if phase > 0 else 0
     head_y = cy - int(240 * scale) + bob_y
 
     # Ground shadow
     draw.ellipse((cx - int(80 * scale), cy - int(15 * scale), cx + int(80 * scale), cy + int(15 * scale)), fill="#050811")
 
-    # Head with smooth outline
-    draw.ellipse((cx - r - int(3 * scale), head_y - r - int(3 * scale), cx + r + int(3 * scale), head_y + r + int(3 * scale)), fill="#090d16")
-    draw.ellipse((cx - r, head_y - r, cx + r, head_y + r), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
-
-    eye_y = head_y - int(8 * scale)
-    ew = int(9 * scale)
-    eh = int(13 * scale)
-
-    is_blink = phase > 0 and (int(phase * 10) % 26 in (0, 1))
     pose = pose_idx % 4
+    emotion = "scared" if pose == 2 else "victory" if pose == 3 else "determined"
 
-    if is_blink:
-        draw.line([(cx - int(24 * scale), eye_y), (cx - int(6 * scale), eye_y)], fill="#090d16", width=max(2, int(3 * scale)))
-        draw.line([(cx + int(6 * scale), eye_y), (cx + int(24 * scale), eye_y)], fill="#090d16", width=max(2, int(3 * scale)))
-    elif pose == 2:  # Dramatic shock / Climax
-        shiver_x = int(math.sin(phase * 28.0) * 4 * scale) if phase > 0 else 0
-        hcx = cx + shiver_x
-        # Wide circles
-        draw.ellipse((hcx - int(26 * scale), eye_y - int(12 * scale), hcx - int(6 * scale), eye_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(3 * scale)))
-        draw.ellipse((hcx + int(6 * scale), eye_y - int(12 * scale), hcx + int(26 * scale), eye_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(3 * scale)))
-        # Pinpoint pupils
-        draw.ellipse((hcx - int(18 * scale), eye_y - int(4 * scale), hcx - int(12 * scale), eye_y + int(4 * scale)), fill="#090d16")
-        draw.ellipse((hcx + int(12 * scale), eye_y - int(4 * scale), hcx + int(18 * scale), eye_y + int(4 * scale)), fill="#090d16")
-        # Screaming open mouth
-        mouth_scale = 1.0 + (math.sin(phase * 15.0) * 0.25 if phase > 0 else 0)
-        draw.ellipse((hcx - int(16 * scale * mouth_scale), head_y + int(10 * scale), hcx + int(16 * scale * mouth_scale), head_y + int(34 * scale * mouth_scale)), fill="#e11d48", outline="#090d16", width=max(2, int(3 * scale)))
-        # Sweat droplet
-        sweat_offset = int((phase * 40 * scale) % (35 * scale)) if phase > 0 else 0
-        draw.ellipse((hcx + int(30 * scale), head_y - int(18 * scale) + sweat_offset, hcx + int(42 * scale), head_y - int(6 * scale) + sweat_offset), fill="#38bdf8")
-        # Exclamation marks
-        draw.text((hcx + int(55 * scale), head_y - int(65 * scale)), "❗❗", fill=accent)
-    elif pose == 1:  # Thinking / Mystery
-        draw.arc((cx - int(28 * scale), eye_y - int(24 * scale), cx - int(6 * scale), eye_y - int(10 * scale)), 200, 360, fill="#090d16", width=max(2, int(3 * scale)))
-        draw.ellipse((cx - int(22 * scale), eye_y - eh, cx - int(22 * scale) + ew * 2, eye_y + eh), fill="#090d16")
-        draw.ellipse((cx + int(8 * scale), eye_y - eh + int(4 * scale), cx + int(8 * scale) + ew * 2, eye_y + eh - int(4 * scale)), fill="#090d16")
-        mouth_talk = int(abs(math.sin(phase * 12.0)) * 8 * scale) if phase > 0 else 0
-        if mouth_talk > 2:
-            draw.ellipse((cx - int(8 * scale), head_y + int(15 * scale), cx + int(8 * scale), head_y + int(15 * scale) + mouth_talk), fill="#e11d48")
-        else:
-            draw.line((cx - int(10 * scale), head_y + int(20 * scale), cx + int(15 * scale), head_y + int(14 * scale)), fill="#090d16", width=max(2, int(3 * scale)))
-        draw.text((cx + int(50 * scale), head_y - int(65 * scale)), "❓", fill=accent)
-    elif pose == 3:  # Celebrating / Victory
-        draw.arc((cx - int(26 * scale), eye_y - int(10 * scale), cx - int(6 * scale), eye_y + int(10 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
-        draw.arc((cx + int(6 * scale), eye_y - int(10 * scale), cx + int(26 * scale), eye_y + int(10 * scale)), 180, 360, fill="#090d16", width=max(2, int(4 * scale)))
-        draw.ellipse((cx - int(38 * scale), head_y + int(4 * scale), cx - int(20 * scale), head_y + int(16 * scale)), fill="#f43f5e")
-        draw.ellipse((cx + int(20 * scale), head_y + int(4 * scale), cx + int(38 * scale), head_y + int(16 * scale)), fill="#f43f5e")
-        mouth_talk = int(abs(math.sin(phase * 14.0)) * 12 * scale) if phase > 0 else 0
-        draw.arc((cx - int(22 * scale), head_y + int(6 * scale), cx + int(22 * scale), head_y + int(26 * scale) + mouth_talk), 10, 170, fill="#090d16", width=max(2, int(4 * scale)))
-        draw.text((cx + int(50 * scale), head_y - int(60 * scale)), "✨", fill=accent)
-        draw.text((cx - int(75 * scale), head_y - int(60 * scale)), "⭐", fill=accent)
-    else:  # Greeting / Intro
-        draw.ellipse((cx - int(24 * scale), eye_y - eh, cx - int(24 * scale) + ew * 2, eye_y + eh), fill="#090d16")
-        draw.ellipse((cx + int(6 * scale), eye_y - eh, cx + int(6 * scale) + ew * 2, eye_y + eh), fill="#090d16")
-        draw.ellipse((cx - int(18 * scale), eye_y - eh + int(3 * scale), cx - int(10 * scale), eye_y - int(2 * scale)), fill="#ffffff")
-        draw.ellipse((cx + int(12 * scale), eye_y - eh + int(3 * scale), cx + int(20 * scale), eye_y - int(2 * scale)), fill="#ffffff")
-        draw.ellipse((cx - int(36 * scale), head_y + int(6 * scale), cx - int(22 * scale), head_y + int(16 * scale)), fill="#f43f5e")
-        draw.ellipse((cx + int(22 * scale), head_y + int(6 * scale), cx + int(36 * scale), head_y + int(16 * scale)), fill="#f43f5e")
-        mouth_talk = int(abs(math.sin(phase * 12.0)) * 10 * scale) if phase > 0 else 0
-        if mouth_talk > 2:
-            draw.ellipse((cx - int(12 * scale), head_y + int(8 * scale), cx + int(12 * scale), head_y + int(8 * scale) + mouth_talk), fill="#e11d48", outline="#090d16", width=2)
-        else:
-            draw.arc((cx - int(20 * scale), head_y + int(6 * scale), cx + int(20 * scale), head_y + int(26 * scale)), 10, 170, fill="#090d16", width=max(2, int(4 * scale)))
-        draw.text((cx - int(70 * scale), head_y - int(60 * scale)), "👋", fill=accent)
+    shiver_x = int(math.sin(phase * 28.0) * 4 * scale) if (pose == 2 and phase > 0) else 0
+    hcx = cx + shiver_x
 
-    neck_y = head_y + r
-    hip_y = neck_y + int(115 * scale)
-    lw = max(3, int(7 * scale))
+    _draw_beanie(draw, hcx, head_y, head_r, scale)
+    _draw_doodle_face(draw, hcx, head_y, head_r, scale, emotion, phase)
 
-    # Body spine
-    draw.line((cx, neck_y, cx, hip_y), fill="#ffffff", width=lw)
+    neck_y = head_y + head_r
+    hip_y = neck_y + int(90 * scale)
+    _draw_jacket_torso(draw, hcx, neck_y, hip_y, scale)
 
-    # Limbs based on pose
+    # Backpack
+    draw.rounded_rectangle([hcx - int(44 * scale), neck_y + int(12 * scale), hcx - int(26 * scale), neck_y + int(75 * scale)], radius=int(6 * scale), fill="#78350f", outline="#090d16", width=max(2, int(3 * scale)))
+
+    # Pose specific limbs & accessories
+    knee_y = hip_y + int(45 * scale)
+    foot_y = cy
+
     if pose == 2:  # Panic clutching head
+        _draw_vector_exclamation(draw, hcx + int(50 * scale), head_y - int(45 * scale), scale)
+        _draw_vector_exclamation(draw, hcx + int(65 * scale), head_y - int(45 * scale), scale)
         arm_j = int(math.sin(phase * 24.0) * 5 * scale) if phase > 0 else 0
-        draw.line([(cx, neck_y + int(15 * scale)), (cx - int(48 * scale) + arm_j, neck_y), (cx - int(42 * scale), head_y + int(10 * scale))], fill="#ffffff", width=lw)
-        draw.line([(cx, neck_y + int(15 * scale)), (cx + int(48 * scale) - arm_j, neck_y), (cx + int(42 * scale), head_y + int(10 * scale))], fill="#ffffff", width=lw)
-        foot_y = cy - int(15 * scale)
-        draw.line([(cx, hip_y), (cx - int(45 * scale) + arm_j, foot_y)], fill="#ffffff", width=lw)
-        draw.line([(cx, hip_y), (cx + int(45 * scale) - arm_j, foot_y)], fill="#ffffff", width=lw)
-    elif pose == 1:  # Hand on chin
-        draw.line([(cx, neck_y + int(20 * scale)), (cx - int(32 * scale), neck_y + int(55 * scale)), (cx, hip_y - int(10 * scale))], fill="#ffffff", width=lw)
-        draw.line([(cx, neck_y + int(20 * scale)), (cx + int(38 * scale), neck_y + int(40 * scale)), (cx + int(16 * scale), head_y + int(22 * scale))], fill="#ffffff", width=lw)
-        foot_y = cy - int(5 * scale)
-        draw.line([(cx, hip_y), (cx - int(25 * scale), foot_y)], fill="#ffffff", width=lw)
-        draw.line([(cx, hip_y), (cx + int(30 * scale), foot_y)], fill="#ffffff", width=lw)
+        draw.line([(hcx - int(25 * scale), neck_y + int(15 * scale)), (hcx - int(48 * scale) + arm_j, neck_y), (hcx - int(40 * scale), head_y + int(10 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(hcx + int(25 * scale), neck_y + int(15 * scale)), (hcx + int(48 * scale) - arm_j, neck_y), (hcx + int(40 * scale), head_y + int(10 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(hcx - int(16 * scale), hip_y), (hcx - int(35 * scale) + arm_j, foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx - int(50 * scale) + arm_j, foot_y - int(10 * scale), hcx - int(20 * scale) + arm_j, foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(hcx + int(16 * scale), hip_y), (hcx + int(35 * scale) - arm_j, foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx + int(20 * scale) - arm_j, foot_y - int(10 * scale), hcx + int(50 * scale) - arm_j, foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+    elif pose == 1:  # Thinking / Hand on chin
+        draw.line([(hcx - int(25 * scale), neck_y + int(15 * scale)), (hcx - int(38 * scale), neck_y + int(50 * scale)), (hcx - int(15 * scale), hip_y)], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(hcx + int(25 * scale), neck_y + int(15 * scale)), (hcx + int(40 * scale), neck_y + int(35 * scale)), (hcx + int(18 * scale), head_y + int(25 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(hcx - int(16 * scale), hip_y), (hcx - int(24 * scale), knee_y), (hcx - int(25 * scale), foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx - int(40 * scale), foot_y - int(10 * scale), hcx - int(10 * scale), foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(hcx + int(16 * scale), hip_y), (hcx + int(24 * scale), knee_y), (hcx + int(25 * scale), foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx + int(10 * scale), foot_y - int(10 * scale), hcx + int(40 * scale), foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
     elif pose == 3:  # Double celebration V-arms \o/
-        arm_wave = int(math.sin(phase * 8.0) * 15 * scale) if phase > 0 else 0
-        draw.line([(cx, neck_y + int(15 * scale)), (cx - int(50 * scale), neck_y - int(25 * scale)), (cx - int(65 * scale), neck_y - int(65 * scale) + arm_wave)], fill="#ffffff", width=lw)
-        draw.line([(cx, neck_y + int(15 * scale)), (cx + int(50 * scale), neck_y - int(25 * scale)), (cx + int(65 * scale), neck_y - int(65 * scale) - arm_wave)], fill="#ffffff", width=lw)
-        foot_y = cy - int(5 * scale)
-        draw.line([(cx, hip_y), (cx - int(35 * scale), foot_y)], fill="#ffffff", width=lw)
-        draw.line([(cx, hip_y), (cx + int(35 * scale), foot_y)], fill="#ffffff", width=lw)
+        arm_wave = int(math.sin(phase * 8.0) * 14 * scale) if phase > 0 else 0
+        draw.line([(hcx - int(24 * scale), neck_y + int(16 * scale)), (hcx - int(55 * scale), neck_y - int(25 * scale)), (hcx - int(68 * scale), neck_y - int(65 * scale) + arm_wave)], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(hcx + int(24 * scale), neck_y + int(16 * scale)), (hcx + int(55 * scale), neck_y - int(25 * scale)), (hcx + int(68 * scale), neck_y - int(65 * scale) - arm_wave)], fill="#090d16", width=max(2, int(6 * scale)))
+        _draw_vector_star(draw, hcx + int(55 * scale), head_y - int(55 * scale), int(18 * scale))
+        _draw_vector_star(draw, hcx - int(75 * scale), head_y - int(55 * scale), int(16 * scale))
+        draw.line([(hcx - int(16 * scale), hip_y), (hcx - int(30 * scale), foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx - int(45 * scale), foot_y - int(10 * scale), hcx - int(15 * scale), foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(hcx + int(16 * scale), hip_y), (hcx + int(30 * scale), foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx + int(15 * scale), foot_y - int(10 * scale), hcx + int(45 * scale), foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
     else:  # Waving hand
         wave_dx = int(math.sin(phase * 8.0) * 18 * scale) if phase > 0 else 0
-        draw.line([(cx, neck_y + int(15 * scale)), (cx - int(52 * scale), neck_y - int(20 * scale)), (cx - int(72 * scale) + wave_dx, neck_y - int(65 * scale))], fill="#ffffff", width=lw)
-        draw.ellipse((cx - int(82 * scale) + wave_dx, neck_y - int(75 * scale), cx - int(62 * scale) + wave_dx, neck_y - int(55 * scale)), fill="#ffffff")
-        draw.line([(cx, neck_y + int(15 * scale)), (cx + int(45 * scale), neck_y + int(35 * scale)), (cx + int(72 * scale), neck_y + int(30 * scale))], fill="#ffffff", width=lw)
-        foot_y = cy - int(5 * scale)
-        draw.line([(cx, hip_y), (cx - int(30 * scale), foot_y)], fill="#ffffff", width=lw)
-        draw.line([(cx, hip_y), (cx + int(30 * scale), foot_y)], fill="#ffffff", width=lw)
+        draw.line([(hcx - int(24 * scale), neck_y + int(16 * scale)), (hcx - int(52 * scale), neck_y - int(20 * scale)), (hcx - int(70 * scale) + wave_dx, neck_y - int(60 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.ellipse((hcx - int(80 * scale) + wave_dx, neck_y - int(70 * scale), hcx - int(60 * scale) + wave_dx, neck_y - int(50 * scale)), fill="#ffffff", outline="#090d16", width=2)
+        draw.line([(hcx + int(24 * scale), neck_y + int(16 * scale)), (hcx + int(42 * scale), neck_y + int(35 * scale)), (hcx + int(65 * scale), neck_y + int(30 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(hcx - int(16 * scale), hip_y), (hcx - int(25 * scale), foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx - int(40 * scale), foot_y - int(10 * scale), hcx - int(10 * scale), foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(hcx + int(16 * scale), hip_y), (hcx + int(25 * scale), foot_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([hcx + int(10 * scale), foot_y - int(10 * scale), hcx + int(40 * scale), foot_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
 
 
 def draw_action_scene(
@@ -556,166 +691,266 @@ def draw_action_scene(
 ) -> None:
     """Render full narrative environment, survival props, and animated character performing the action."""
     ground_y = cy
+    head_r = int(45 * scale)
 
     # 1. EXPLORE: Walking through deep forest wilderness with cycle
     if action == "explore":
-        for tx in range(60, width, 140):
-            sway = int(math.sin(phase * 2.0 + tx * 0.05) * 5 * scale) if phase > 0 else 0
-            draw.polygon([(tx, ground_y), (tx + 30 + sway, ground_y - int(160 * scale)), (tx + 60, ground_y)], fill="#1e293b")
-            draw.polygon([(tx + 10, ground_y - int(80 * scale)), (tx + 30 + sway, ground_y - int(220 * scale)), (tx + 50, ground_y - int(80 * scale))], fill="#0f172a")
-        draw.line([(0, ground_y + int(40 * scale)), (width, ground_y + int(10 * scale))], fill="#334155", width=max(2, int(4 * scale)))
-        walk_cycle = phase * 6.0
-        leg_swing = math.sin(walk_cycle) * 25 * scale if phase > 0 else 0
+        for tx in range(50, width, 130):
+            sway = int(math.sin(phase * 2.0 + tx * 0.04) * 6 * scale) if phase > 0 else 0
+            draw.polygon([(tx, ground_y), (tx + 30 + sway, ground_y - int(180 * scale)), (tx + 60, ground_y)], fill="#1e293b")
+            draw.polygon([(tx + 10, ground_y - int(90 * scale)), (tx + 30 + sway, ground_y - int(250 * scale)), (tx + 50, ground_y - int(90 * scale))], fill="#0f172a")
+        draw.line([(0, ground_y), (width, ground_y)], fill="#475569", width=max(2, int(4 * scale)))
+
+        walk_cycle = phase * 6.5
+        leg_swing = math.sin(walk_cycle) * 26 * scale if phase > 0 else 0
         body_bob = abs(math.sin(walk_cycle)) * 6 * scale if phase > 0 else 0
-        head_y = ground_y - int(230 * scale) - int(body_bob)
-        hip_y = ground_y - int(100 * scale) - int(body_bob)
-        draw.ellipse((cx - int(35 * scale), head_y - int(35 * scale), cx + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
-        is_blink = phase > 0 and (int(phase * 10) % 25 in (0, 1))
-        if is_blink:
-            draw.line([(cx + int(5 * scale), head_y), (cx + int(22 * scale), head_y)], fill="#090d16", width=max(2, int(3 * scale)))
-        else:
-            draw.ellipse((cx + int(5 * scale), head_y - int(8 * scale), cx + int(22 * scale), head_y + int(10 * scale)), fill="#090d16")
-            draw.ellipse((cx + int(11 * scale), head_y - int(5 * scale), cx + int(17 * scale), head_y + int(1 * scale)), fill="#ffffff")
-        mouth_talk = int(abs(math.sin(phase * 14.0)) * 8 * scale) if phase > 0 else 0
-        if mouth_talk > 2:
-            draw.ellipse((cx + int(14 * scale), head_y + int(12 * scale), cx + int(24 * scale), head_y + int(12 * scale) + mouth_talk), fill="#e11d48", outline="#090d16", width=2)
-        draw.line([(cx, head_y + int(35 * scale)), (cx, hip_y)], fill="#ffffff", width=max(3, int(8 * scale)))
-        draw.rounded_rectangle((cx - int(45 * scale), head_y + int(45 * scale), cx - int(10 * scale), head_y + int(115 * scale)), radius=int(6 * scale), fill="#ea580c")
-        draw.line([(cx, hip_y), (cx - int(35 * scale) - int(leg_swing), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        draw.line([(cx, hip_y), (cx + int(35 * scale) + int(leg_swing), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        stick_dx = int(math.sin(walk_cycle) * 16 * scale) if phase > 0 else 0
-        draw.line([(cx, head_y + int(50 * scale)), (cx + int(55 * scale) + stick_dx, ground_y)], fill="#78350f", width=max(2, int(6 * scale)))
+        char_cx = cx
+        head_y = ground_y - int(240 * scale) - int(body_bob)
+        _draw_beanie(draw, char_cx, head_y, head_r, scale)
+        _draw_doodle_face(draw, char_cx, head_y, head_r, scale, "determined", phase)
+        neck_y = head_y + head_r
+        hip_y = neck_y + int(90 * scale)
+        _draw_jacket_torso(draw, char_cx, neck_y, hip_y, scale)
+
+        draw.rounded_rectangle([char_cx - int(44 * scale), neck_y + int(12 * scale), char_cx - int(26 * scale), neck_y + int(75 * scale)], radius=int(6 * scale), fill="#78350f", outline="#090d16", width=max(2, int(3 * scale)))
+
+        knee_y = hip_y + int(45 * scale)
+        left_foot_x = char_cx - int(25 * scale) - int(leg_swing)
+        draw.line([(char_cx - int(16 * scale), hip_y), (char_cx - int(20 * scale) - int(leg_swing * 0.5), knee_y), (left_foot_x, ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([left_foot_x - int(15 * scale), ground_y - int(10 * scale), left_foot_x + int(15 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        right_foot_x = char_cx + int(25 * scale) + int(leg_swing)
+        draw.line([(char_cx + int(16 * scale), hip_y), (char_cx + int(20 * scale) + int(leg_swing * 0.5), knee_y), (right_foot_x, ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([right_foot_x - int(15 * scale), ground_y - int(10 * scale), right_foot_x + int(15 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+
+        if phase > 0:
+            puff_x = char_cx - int(40 * scale)
+            draw.ellipse((puff_x - int(10 * scale), ground_y - int(12 * scale), puff_x + int(10 * scale), ground_y - int(2 * scale)), fill="#94a3b8")
+
+        staff_dx = int(math.sin(walk_cycle) * 15 * scale) if phase > 0 else 0
+        draw.line([(char_cx - int(26 * scale), neck_y + int(16 * scale)), (char_cx - int(35 * scale), neck_y + int(45 * scale)), (char_cx - int(10 * scale), neck_y + int(65 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(char_cx + int(26 * scale), neck_y + int(16 * scale)), (char_cx + int(42 * scale), neck_y + int(40 * scale)), (char_cx + int(52 * scale) + staff_dx, neck_y + int(60 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(char_cx + int(52 * scale) + staff_dx, head_y + int(20 * scale)), (char_cx + int(55 * scale) + staff_dx, ground_y)], fill="#78350f", width=max(2, int(6 * scale)))
 
     # 2. CRAFT: Chopping tree with stone axe and building shelter
     elif action == "craft":
-        tx = int(width * 0.2)
-        draw.rectangle((tx - int(35 * scale), ground_y - int(320 * scale), tx + int(35 * scale), ground_y), fill="#78350f")
-        draw.polygon([(tx, ground_y - int(420 * scale)), (tx - int(120 * scale), ground_y - int(260 * scale)), (tx + int(120 * scale), ground_y - int(260 * scale))], fill="#15803d")
+        tx = int(width * 0.22)
+        draw.rectangle((tx - int(38 * scale), ground_y - int(340 * scale), tx + int(38 * scale), ground_y), fill="#78350f", outline="#090d16", width=3)
+        draw.polygon([(tx, ground_y - int(440 * scale)), (tx - int(130 * scale), ground_y - int(280 * scale)), (tx + int(130 * scale), ground_y - int(280 * scale))], fill="#15803d", outline="#090d16", width=3)
+        notch_y = ground_y - int(140 * scale)
+        draw.polygon([(tx + int(38 * scale), notch_y - int(25 * scale)), (tx + int(15 * scale), notch_y), (tx + int(38 * scale), notch_y + int(25 * scale))], fill="#fef08a")
+
         sx = int(width * 0.8)
-        draw.polygon([(sx - int(110 * scale), ground_y), (sx + int(40 * scale), ground_y), (sx - int(35 * scale), ground_y - int(180 * scale))], fill="#92400e")
-        char_x = int(width * 0.48)
-        head_y = ground_y - int(230 * scale)
-        hip_y = ground_y - int(100 * scale)
-        draw.ellipse((char_x - int(35 * scale), head_y - int(35 * scale), char_x + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
-        draw.line([(char_x, head_y + int(35 * scale)), (char_x, hip_y)], fill="#ffffff", width=max(3, int(8 * scale)))
-        draw.line([(char_x, hip_y), (char_x - int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        draw.line([(char_x, hip_y), (char_x + int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
+        draw.polygon([(sx - int(120 * scale), ground_y), (sx + int(50 * scale), ground_y), (sx - int(35 * scale), ground_y - int(200 * scale))], fill="#92400e", outline="#090d16", width=3)
+        draw.polygon([(sx - int(90 * scale), ground_y), (sx + int(20 * scale), ground_y), (sx - int(35 * scale), ground_y - int(160 * scale))], fill="#15803d")
+
+        draw.line([(0, ground_y), (width, ground_y)], fill="#475569", width=max(2, int(4 * scale)))
+
+        char_cx = int(width * 0.5)
+        head_y = ground_y - int(240 * scale)
+        _draw_beanie(draw, char_cx, head_y, head_r, scale)
+        _draw_doodle_face(draw, char_cx, head_y, head_r, scale, "determined", phase)
+        neck_y = head_y + head_r
+        hip_y = neck_y + int(90 * scale)
+        _draw_jacket_torso(draw, char_cx, neck_y, hip_y, scale)
+
+        draw.line([(char_cx - int(18 * scale), hip_y), (char_cx - int(30 * scale), ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx - int(45 * scale), ground_y - int(10 * scale), char_cx - int(15 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(char_cx + int(18 * scale), hip_y), (char_cx + int(35 * scale), ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx + int(20 * scale), ground_y - int(10 * scale), char_cx + int(50 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+
         chop_cycle = (phase * 1.8) % 1.0 if phase > 0 else 0.8
-        if chop_cycle < 0.6:
-            p = chop_cycle / 0.6
-            hand_x = char_x + int(20 * scale - p * 35 * scale)
-            hand_y = head_y - int(10 * scale + p * 60 * scale)
-            axe_top_x = hand_x - int(25 * scale)
-            axe_top_y = hand_y - int(40 * scale)
-            draw.line([(char_x, head_y + int(45 * scale)), (hand_x, hand_y)], fill="#ffffff", width=max(2, int(7 * scale)))
+        if chop_cycle < 0.55:
+            p = chop_cycle / 0.55
+            hand_x = char_cx + int(10 * scale - p * 30 * scale)
+            hand_y = head_y - int(p * 50 * scale)
+            axe_top_x = hand_x - int(35 * scale)
+            axe_top_y = hand_y - int(45 * scale)
+            draw.line([(char_cx, neck_y + int(15 * scale)), (hand_x, hand_y)], fill="#090d16", width=max(2, int(6 * scale)))
             draw.line([(hand_x, hand_y), (axe_top_x, axe_top_y)], fill="#78350f", width=max(2, int(7 * scale)))
-            draw.polygon([(axe_top_x - int(12 * scale), axe_top_y - int(10 * scale)), (axe_top_x + int(12 * scale), axe_top_y - int(15 * scale)), (axe_top_x, axe_top_y + int(15 * scale))], fill="#64748b")
+            draw.polygon([(axe_top_x - int(15 * scale), axe_top_y - int(12 * scale)), (axe_top_x + int(15 * scale), axe_top_y - int(18 * scale)), (axe_top_x, axe_top_y + int(18 * scale))], fill="#94a3b8", outline="#090d16", width=2)
+        elif chop_cycle < 0.75:
+            p = (chop_cycle - 0.55) / 0.20
+            hand_x = char_cx - int(20 * scale + p * 40 * scale)
+            hand_y = head_y + int(30 * scale + p * 50 * scale)
+            axe_top_x = hand_x - int(40 * scale)
+            axe_top_y = hand_y - int(10 * scale)
+            draw.arc((tx, ground_y - int(260 * scale), char_cx + int(20 * scale), ground_y - int(60 * scale)), 120, 240, fill="#38bdf8", width=max(3, int(6 * scale)))
+            draw.line([(char_cx, neck_y + int(15 * scale)), (hand_x, hand_y)], fill="#090d16", width=max(2, int(6 * scale)))
+            draw.line([(hand_x, hand_y), (axe_top_x, axe_top_y)], fill="#78350f", width=max(2, int(7 * scale)))
+            draw.polygon([(axe_top_x - int(15 * scale), axe_top_y - int(15 * scale)), (axe_top_x, axe_top_y - int(25 * scale)), (axe_top_x + int(10 * scale), axe_top_y + int(15 * scale))], fill="#94a3b8", outline="#090d16", width=2)
         else:
-            hit_target_x = tx + int(35 * scale)
-            hit_target_y = ground_y - int(130 * scale)
-            draw.line([(char_x, head_y + int(50 * scale)), (hit_target_x, hit_target_y)], fill="#78350f", width=max(2, int(7 * scale)))
-            draw.polygon([(hit_target_x - int(5 * scale), hit_target_y - int(20 * scale)), (hit_target_x + int(20 * scale), hit_target_y), (hit_target_x - int(5 * scale), hit_target_y + int(20 * scale))], fill="#64748b")
-            sp = (chop_cycle - 0.6) / 0.4
-            for i, (dx, dy) in enumerate([(40, -50), (60, -20), (35, 30)]):
-                cx_chip = tx + int((35 + dx * sp) * scale)
-                cy_chip = hit_target_y + int((dy * sp + 40 * sp * sp) * scale)
-                draw.polygon([(cx_chip, cy_chip), (cx_chip + int(12 * scale), cy_chip - int(6 * scale)), (cx_chip + int(8 * scale), cy_chip + int(8 * scale))], fill="#fbbf24")
+            p = (chop_cycle - 0.75) / 0.25
+            axe_head_x = tx + int(38 * scale)
+            axe_head_y = notch_y
+            hand_x = char_cx - int(45 * scale)
+            draw.line([(char_cx, neck_y + int(15 * scale)), (hand_x, notch_y - int(10 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+            draw.line([(hand_x, notch_y - int(10 * scale)), (axe_head_x, axe_head_y)], fill="#78350f", width=max(2, int(7 * scale)))
+            draw.polygon([(axe_head_x - int(10 * scale), axe_head_y - int(20 * scale)), (axe_head_x + int(15 * scale), axe_head_y), (axe_head_x - int(10 * scale), axe_head_y + int(20 * scale))], fill="#94a3b8", outline="#090d16", width=2)
+            _draw_vector_star(draw, axe_head_x + int(12 * scale), axe_head_y - int(25 * scale), int(16 * scale), "#f59e0b")
+            for i, (dx, dy) in enumerate([(35, -45), (55, -20), (40, 25)]):
+                cx_chip = tx + int((38 + dx * p) * scale)
+                cy_chip = notch_y + int((dy * p + 35 * p * p) * scale)
+                draw.polygon([(cx_chip, cy_chip), (cx_chip + int(12 * scale), cy_chip - int(6 * scale)), (cx_chip + int(6 * scale), cy_chip + int(8 * scale))], fill="#fbbf24")
 
     # 3. CAMPFIRE: Midnight survival campfire with dancing flames & rising sparks
     elif action == "campfire":
         draw.ellipse((width - int(140 * scale), int(120 * scale), width - int(80 * scale), int(180 * scale)), fill="#fef08a")
         draw.ellipse((width - int(155 * scale), int(115 * scale), width - int(95 * scale), int(175 * scale)), fill="#050811")
+        for sx, sy in [(100, 140), (220, 100), (350, 160), (480, 110), (620, 170), (740, 130)]:
+            draw.ellipse((sx - int(3 * scale), sy - int(3 * scale), sx + int(3 * scale), sy + int(3 * scale)), fill="#f8fafc")
+
+        draw.line([(0, ground_y), (width, ground_y)], fill="#334155", width=max(2, int(4 * scale)))
         fx = width // 2
         fy = ground_y
-        draw.line([(fx - int(45 * scale), fy), (fx + int(45 * scale), fy)], fill="#78350f", width=max(3, int(10 * scale)))
-        draw.line([(fx - int(30 * scale), fy), (fx + int(30 * scale), fy - int(20 * scale))], fill="#92400e", width=max(2, int(8 * scale)))
-        flame_h = int(math.sin(phase * 11.0) * 16 * scale) if phase > 0 else 0
-        flame_w = int(math.cos(phase * 8.0) * 8 * scale) if phase > 0 else 0
-        draw.polygon([(fx - int(38 * scale), fy), (fx + flame_w, fy - int(100 * scale) + flame_h), (fx + int(38 * scale), fy)], fill="#ea580c")
-        draw.polygon([(fx - int(22 * scale), fy), (fx - flame_w // 2, fy - int(72 * scale) + flame_h // 2), (fx + int(22 * scale), fy)], fill="#facc15")
-        for i in range(5):
-            ember_p = (phase * 1.2 + i * 0.22) % 1.0 if phase > 0 else (i * 0.2)
-            ey = int(fy - int(30 * scale) - ember_p * 180 * scale)
-            ex = int(fx + math.sin(phase * 4.0 + i * 2.0) * (18 + i * 4) * scale)
-            er = max(2, int((1.0 - ember_p * 0.4) * 3.5 * scale))
+
+        draw.ellipse((fx - int(120 * scale), fy - int(30 * scale), fx + int(120 * scale), fy + int(30 * scale)), fill="#451a03")
+        draw.line([(fx - int(50 * scale), fy)], fill="#78350f", width=max(3, int(12 * scale)))
+        draw.line([(fx - int(35 * scale), fy), (fx + int(35 * scale), fy - int(24 * scale))], fill="#92400e", width=max(2, int(10 * scale)))
+
+        flame_h = int(math.sin(phase * 11.0) * 18 * scale) if phase > 0 else 0
+        flame_w = int(math.cos(phase * 8.0) * 10 * scale) if phase > 0 else 0
+        draw.polygon([(fx - int(42 * scale), fy), (fx + flame_w, fy - int(115 * scale) + flame_h), (fx + int(42 * scale), fy)], fill="#ea580c")
+        draw.polygon([(fx - int(26 * scale), fy), (fx - flame_w // 2, fy - int(85 * scale) + flame_h // 2), (fx + int(26 * scale), fy)], fill="#facc15")
+        draw.polygon([(fx - int(14 * scale), fy), (fx, fy - int(55 * scale) + flame_h // 3), (fx + int(14 * scale), fy)], fill="#ffffff")
+
+        for i in range(6):
+            ember_p = (phase * 1.3 + i * 0.20) % 1.0 if phase > 0 else (i * 0.2)
+            ey = int(fy - int(35 * scale) - ember_p * 200 * scale)
+            ex = int(fx + math.sin(phase * 4.0 + i * 2.0) * (20 + i * 5) * scale)
+            er = max(2, int((1.0 - ember_p * 0.4) * 4 * scale))
             draw.ellipse((ex - er, ey - er, ex + er, ey + er), fill="#fef08a")
-        char_x = fx - int(130 * scale)
-        breathe = int(math.sin(phase * 3.5) * 4 * scale) if phase > 0 else 0
-        head_y = ground_y - int(180 * scale) + breathe
-        draw.rectangle((char_x - int(40 * scale), ground_y - int(50 * scale), char_x + int(40 * scale), ground_y), fill="#78350f")
-        draw.ellipse((char_x - int(30 * scale), head_y - int(30 * scale), char_x + int(30 * scale), head_y + int(30 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
-        draw.line([(char_x, head_y + int(30 * scale)), (char_x, ground_y - int(50 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
-        arm_sway = int(math.sin(phase * 3.0) * 7 * scale) if phase > 0 else 0
-        draw.line([(char_x, head_y + int(45 * scale)), (fx - int(40 * scale) + arm_sway, fy - int(40 * scale))], fill="#ffffff", width=max(2, int(6 * scale)))
+
+        char_cx = fx - int(140 * scale)
+        head_y = ground_y - int(190 * scale)
+        _draw_beanie(draw, char_cx, head_y, head_r, scale)
+        _draw_doodle_face(draw, char_cx, head_y, head_r, scale, "determined", phase)
+        neck_y = head_y + head_r
+        hip_y = neck_y + int(75 * scale)
+        _draw_jacket_torso(draw, char_cx, neck_y, hip_y, scale)
+
+        draw.rounded_rectangle([char_cx - int(45 * scale), ground_y - int(45 * scale), char_cx + int(35 * scale), ground_y], radius=int(6 * scale), fill="#78350f", outline="#090d16", width=2)
+        draw.line([(char_cx + int(10 * scale), hip_y), (char_cx + int(50 * scale), ground_y - int(10 * scale))], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx + int(45 * scale), ground_y - int(15 * scale), char_cx + int(70 * scale), ground_y - int(5 * scale)], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+
+        arm_sway = int(math.sin(phase * 3.0) * 8 * scale) if phase > 0 else 0
+        palm_x = fx - int(45 * scale) + arm_sway
+        palm_y = fy - int(45 * scale)
+        draw.line([(char_cx + int(20 * scale), neck_y + int(20 * scale)), (palm_x, palm_y)], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.ellipse((palm_x - int(8 * scale), palm_y - int(8 * scale), palm_x + int(8 * scale), palm_y + int(8 * scale)), fill="#facc15")
 
     # 4. DANGER: Predators in the dark & defending with blazing torch
     elif action == "danger":
+        draw.ellipse((width - int(240 * scale), ground_y - int(160 * scale), width, ground_y + int(20 * scale)), fill="#090d16")
         pred_blink = phase > 0 and (int(phase * 7) % 24 in (0, 1))
-        draw.ellipse((width - int(180 * scale), ground_y - int(140 * scale), width, ground_y + int(20 * scale)), fill="#090d16")
         if not pred_blink:
-            draw.ellipse((width - int(130 * scale), ground_y - int(90 * scale), width - int(115 * scale), ground_y - int(78 * scale)), fill="#facc15")
-            draw.ellipse((width - int(95 * scale), ground_y - int(90 * scale), width - int(80 * scale), ground_y - int(78 * scale)), fill="#facc15")
-            draw.ellipse((width - int(124 * scale), ground_y - int(87 * scale), width - int(120 * scale), ground_y - int(81 * scale)), fill="#000000")
-            draw.ellipse((width - int(89 * scale), ground_y - int(87 * scale), width - int(85 * scale), ground_y - int(81 * scale)), fill="#000000")
-        shiver = int(math.sin(phase * 26.0) * 4 * scale) if phase > 0 else 0
-        char_x = int(width * 0.38) + shiver
+            for ex1, ey1 in [(width - int(160 * scale), ground_y - int(105 * scale)), (width - int(95 * scale), ground_y - int(120 * scale)), (width - int(60 * scale), ground_y - int(80 * scale))]:
+                draw.ellipse((ex1, ey1, ex1 + int(15 * scale), ey1 + int(12 * scale)), fill="#facc15")
+                draw.ellipse((ex1 + int(22 * scale), ey1, ex1 + int(37 * scale), ey1 + int(12 * scale)), fill="#facc15")
+                draw.ellipse((ex1 + int(6 * scale), ey1 + int(2 * scale), ex1 + int(10 * scale), ey1 + int(10 * scale)), fill="#000000")
+                draw.ellipse((ex1 + int(28 * scale), ey1 + int(2 * scale), ex1 + int(32 * scale), ey1 + int(10 * scale)), fill="#000000")
+
+        draw.line([(0, ground_y), (width, ground_y)], fill="#334155", width=max(2, int(4 * scale)))
+
+        shiver = int(math.sin(phase * 26.0) * 5 * scale) if phase > 0 else 0
+        char_cx = int(width * 0.38) + shiver
         head_y = ground_y - int(240 * scale)
-        draw.ellipse((char_x - int(35 * scale), head_y - int(35 * scale), char_x + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
-        draw.ellipse((char_x - int(18 * scale), head_y - int(12 * scale), char_x - int(4 * scale), head_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=2)
-        draw.ellipse((char_x + int(4 * scale), head_y - int(12 * scale), char_x + int(18 * scale), head_y + int(12 * scale)), fill="#ffffff", outline="#090d16", width=2)
-        draw.ellipse((char_x - int(12 * scale), head_y - int(4 * scale), char_x - int(8 * scale), head_y + int(4 * scale)), fill="#000000")
-        draw.ellipse((char_x + int(10 * scale), head_y - int(4 * scale), char_x + int(14 * scale), head_y + int(4 * scale)), fill="#000000")
-        excl_pulse = int(math.sin(phase * 12.0) * 4 * scale) if phase > 0 else 0
-        draw.text((char_x + int(45 * scale), head_y - int(55 * scale) + excl_pulse), "❗❗", fill="#f43f5e")
-        draw.line([(char_x, head_y + int(35 * scale)), (char_x, ground_y - int(100 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
-        draw.line([(char_x, ground_y - int(100 * scale)), (char_x - int(40 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        draw.line([(char_x, ground_y - int(100 * scale)), (char_x + int(40 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        torch_x = char_x + int(80 * scale)
-        torch_y = head_y + int(10 * scale)
+        _draw_beanie(draw, char_cx, head_y, head_r, scale)
+        _draw_doodle_face(draw, char_cx, head_y, head_r, scale, "scared", phase)
+        neck_y = head_y + head_r
+        hip_y = neck_y + int(90 * scale)
+        _draw_jacket_torso(draw, char_cx, neck_y, hip_y, scale)
+
+        _draw_vector_exclamation(draw, char_cx + int(50 * scale), head_y - int(45 * scale), scale)
+        _draw_vector_exclamation(draw, char_cx + int(65 * scale), head_y - int(45 * scale), scale)
+
+        draw.line([(char_cx - int(16 * scale), hip_y), (char_cx - int(35 * scale), ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx - int(50 * scale), ground_y - int(10 * scale), char_cx - int(20 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(char_cx + int(16 * scale), hip_y), (char_cx + int(35 * scale), ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx + int(20 * scale), ground_y - int(10 * scale), char_cx + int(50 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+
+        torch_x = char_cx + int(85 * scale)
+        torch_y = head_y + int(15 * scale)
+        draw.line([(char_cx + int(20 * scale), neck_y + int(20 * scale)), (torch_x, torch_y)], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(torch_x, torch_y + int(35 * scale)), (torch_x, torch_y - int(15 * scale))], fill="#78350f", width=max(2, int(8 * scale)))
+
         tf_w = int(math.cos(phase * 14.0) * 8 * scale) if phase > 0 else 0
-        tf_h = int(math.sin(phase * 16.0) * 12 * scale) if phase > 0 else 0
-        draw.line([(char_x, head_y + int(40 * scale)), (torch_x, torch_y)], fill="#78350f", width=max(3, int(8 * scale)))
-        draw.polygon([(torch_x, torch_y), (torch_x + int(35 * scale) + tf_w, torch_y - int(45 * scale) + tf_h), (torch_x + int(45 * scale), torch_y + int(15 * scale))], fill="#ea580c")
-        draw.polygon([(torch_x + int(10 * scale), torch_y - int(5 * scale)), (torch_x + int(30 * scale) + tf_w // 2, torch_y - int(35 * scale) + tf_h // 2), (torch_x + int(35 * scale), torch_y + int(5 * scale))], fill="#facc15")
+        tf_h = int(math.sin(phase * 16.0) * 14 * scale) if phase > 0 else 0
+        draw.polygon([(torch_x - int(15 * scale), torch_y - int(15 * scale)), (torch_x + int(35 * scale) + tf_w, torch_y - int(60 * scale) + tf_h), (torch_x + int(15 * scale), torch_y - int(15 * scale))], fill="#ea580c")
+        draw.polygon([(torch_x - int(8 * scale), torch_y - int(15 * scale)), (torch_x + int(20 * scale) + tf_w // 2, torch_y - int(45 * scale) + tf_h // 2), (torch_x + int(8 * scale), torch_y - int(15 * scale))], fill="#facc15")
 
     # 5. SURVIVE: Dawn morning horizon, smoldering coals, relief
     elif action == "survive":
-        char_x = width // 2
+        draw.ellipse((width // 2 - int(240 * scale), ground_y - int(140 * scale), width // 2 + int(240 * scale), ground_y + int(140 * scale)), fill="#ea580c")
+        draw.ellipse((width // 2 - int(170 * scale), ground_y - int(95 * scale), width // 2 + int(170 * scale), ground_y + int(95 * scale)), fill="#f59e0b")
+        draw.ellipse((width // 2 - int(100 * scale), ground_y - int(50 * scale), width // 2 + int(100 * scale), ground_y + int(50 * scale)), fill="#fef08a")
+
+        draw.ellipse((int(width * 0.22) - int(40 * scale), ground_y - int(15 * scale), int(width * 0.22) + int(40 * scale), ground_y + int(10 * scale)), fill="#991b1b")
+        for i in range(3):
+            sp = (phase * 0.4 + i * 0.3) % 1.0 if phase > 0 else (i * 0.3)
+            sy = int(ground_y - int(20 * scale) - sp * 140 * scale)
+            sx = int(width * 0.22 + math.sin(phase * 3.0 + i) * 15 * scale)
+            draw.ellipse((sx - int(8 * scale), sy - int(8 * scale), sx + int(8 * scale), sy + int(8 * scale)), fill="#64748b")
+
+        draw.line([(0, ground_y), (width, ground_y)], fill="#475569", width=max(2, int(4 * scale)))
+
+        char_cx = int(width * 0.6)
         breathe = int(math.sin(phase * 3.0) * 6 * scale) if phase > 0 else 0
-        head_y = ground_y - int(240 * scale) - breathe
-        draw.ellipse((char_x - int(50 * scale), ground_y - int(15 * scale), char_x - int(10 * scale), ground_y + int(10 * scale)), fill="#b91c1c")
-        hero_x = char_x + int(50 * scale)
-        draw.ellipse((hero_x - int(35 * scale), head_y - int(35 * scale), hero_x + int(35 * scale), head_y + int(35 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
-        draw.arc((hero_x - int(15 * scale), head_y, hero_x + int(15 * scale), head_y + int(20 * scale)), 10, 170, fill="#090d16", width=3)
-        draw.line([(hero_x, head_y + int(35 * scale)), (hero_x, ground_y - int(100 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
-        draw.line([(hero_x, ground_y - int(100 * scale)), (hero_x - int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        draw.line([(hero_x, ground_y - int(100 * scale)), (hero_x + int(30 * scale), ground_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        wipe_x = int(math.sin(phase * 2.5) * 12 * scale) if phase > 0 else 0
-        draw.line([(hero_x, head_y + int(40 * scale)), (hero_x + int(18 * scale) + wipe_x, head_y - int(5 * scale))], fill="#ffffff", width=max(2, int(6 * scale)))
+        head_y = ground_y - int(210 * scale) - breathe
+        _draw_beanie(draw, char_cx, head_y, head_r, scale)
+        _draw_doodle_face(draw, char_cx, head_y, head_r, scale, "relieved", phase)
+        neck_y = head_y + head_r
+        hip_y = neck_y + int(80 * scale)
+        _draw_jacket_torso(draw, char_cx, neck_y, hip_y, scale)
+
+        draw.line([(char_cx - int(16 * scale), hip_y), (char_cx - int(40 * scale), ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx - int(55 * scale), ground_y - int(10 * scale), char_cx - int(25 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(char_cx + int(16 * scale), hip_y), (char_cx + int(35 * scale), ground_y)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx + int(20 * scale), ground_y - int(10 * scale), char_cx + int(50 * scale), ground_y], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+
+        wipe_x = int(math.sin(phase * 2.5) * 10 * scale) if phase > 0 else 0
+        draw.line([(char_cx + int(20 * scale), neck_y + int(20 * scale)), (char_cx + int(25 * scale) + wipe_x, head_y - int(5 * scale))], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.ellipse((char_cx - int(35 * scale), head_y + int(5 * scale), char_cx - int(20 * scale), head_y + int(20 * scale)), fill="#cbd5e1")
 
     # 6. TRIUMPH: Golden sunrise, beacon smoke signal, arms up in victory!
     else:
-        sun_y = ground_y - int(80 * scale)
-        draw.ellipse((width // 2 - int(90 * scale), sun_y - int(90 * scale), width // 2 + int(90 * scale), sun_y + int(90 * scale)), fill="#f59e0b")
-        draw.polygon([(0, ground_y - int(120 * scale)), (int(width * 0.4), ground_y - int(120 * scale)), (int(width * 0.55), ground_y), (0, ground_y)], fill="#1e293b")
-        for i in range(4):
-            puff_p = (phase * 0.7 + i * 0.28) % 1.0 if phase > 0 else (i * 0.25)
-            py = int(ground_y - int(100 * scale) - puff_p * 300 * scale)
-            px = int(width * 0.75 + math.sin(phase * 2.5 + i * 1.5) * 20 * scale)
-            pr = int((18 + puff_p * 28) * scale)
+        sun_y = ground_y - int(110 * scale)
+        draw.ellipse((width // 2 - int(110 * scale), sun_y - int(110 * scale), width // 2 + int(110 * scale), sun_y + int(110 * scale)), fill="#f59e0b")
+
+        for i in range(5):
+            puff_p = (phase * 0.7 + i * 0.22) % 1.0 if phase > 0 else (i * 0.2)
+            py = int(ground_y - int(80 * scale) - puff_p * 340 * scale)
+            px = int(width * 0.78 + math.sin(phase * 2.5 + i * 1.5) * 22 * scale)
+            pr = int((18 + puff_p * 32) * scale)
             draw.ellipse((px - pr, py - pr, px + pr, py + pr), fill="#94a3b8")
-        jump = -abs(int(math.sin(phase * 5.5) * 22 * scale)) if phase > 0 else 0
-        hero_x = int(width * 0.25)
-        hero_y = ground_y - int(120 * scale) + jump
-        head_y = hero_y - int(210 * scale)
-        draw.ellipse((hero_x - int(30 * scale), head_y - int(30 * scale), hero_x + int(30 * scale), head_y + int(30 * scale)), fill="#ffffff", outline="#090d16", width=max(2, int(4 * scale)))
-        draw.text((hero_x + int(40 * scale), head_y - int(45 * scale)), "✨⭐", fill="#fef08a")
-        draw.line([(hero_x, head_y + int(30 * scale)), (hero_x, hero_y - int(80 * scale))], fill="#ffffff", width=max(3, int(8 * scale)))
-        draw.line([(hero_x, hero_y - int(80 * scale)), (hero_x - int(25 * scale), hero_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        draw.line([(hero_x, hero_y - int(80 * scale)), (hero_x + int(25 * scale), hero_y)], fill="#ffffff", width=max(3, int(7 * scale)))
-        arm_wave = int(math.sin(phase * 7.0) * 15 * scale) if phase > 0 else 0
-        draw.line([(hero_x, head_y + int(40 * scale)), (hero_x - int(45 * scale), head_y - int(40 * scale) + arm_wave)], fill="#ffffff", width=max(2, int(6 * scale)))
-        draw.line([(hero_x, head_y + int(40 * scale)), (hero_x + int(45 * scale), head_y - int(40 * scale) - arm_wave)], fill="#ffffff", width=max(2, int(6 * scale)))
+
+        hx = int(width * 0.35)
+        hy = int(height * 0.18)
+        draw.line([(hx - int(40 * scale), hy - int(10 * scale)), (hx + int(40 * scale), hy - int(10 * scale))], fill="#0f172a", width=max(2, int(4 * scale)))
+        draw.ellipse((hx - int(25 * scale), hy - int(8 * scale), hx + int(25 * scale), hy + int(14 * scale)), fill="#0f172a")
+        draw.line([(hx + int(20 * scale), hy), (hx + int(50 * scale), hy - int(8 * scale))], fill="#0f172a", width=max(2, int(3 * scale)))
+
+        draw.line([(0, ground_y), (width, ground_y)], fill="#475569", width=max(2, int(4 * scale)))
+
+        jump = -abs(int(math.sin(phase * 5.5) * 28 * scale)) if phase > 0 else -int(15 * scale)
+        char_cx = int(width * 0.32)
+        head_y = ground_y - int(250 * scale) + jump
+        _draw_beanie(draw, char_cx, head_y, head_r, scale)
+        _draw_doodle_face(draw, char_cx, head_y, head_r, scale, "victory", phase)
+        neck_y = head_y + head_r
+        hip_y = neck_y + int(85 * scale)
+        _draw_jacket_torso(draw, char_cx, neck_y, hip_y, scale)
+
+        draw.line([(char_cx - int(16 * scale), hip_y), (char_cx - int(32 * scale), ground_y - int(30 * scale) + jump)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx - int(45 * scale), ground_y - int(40 * scale) + jump, char_cx - int(15 * scale), ground_y - int(30 * scale) + jump], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+        draw.line([(char_cx + int(16 * scale), hip_y), (char_cx + int(32 * scale), ground_y - int(30 * scale) + jump)], fill="#090d16", width=max(3, int(7 * scale)))
+        draw.rounded_rectangle([char_cx + int(15 * scale), ground_y - int(40 * scale) + jump, char_cx + int(45 * scale), ground_y - int(30 * scale) + jump], radius=int(3 * scale), fill="#92400e", outline="#090d16", width=2)
+
+        arm_wave = int(math.sin(phase * 7.0) * 14 * scale) if phase > 0 else 0
+        draw.line([(char_cx - int(24 * scale), neck_y + int(16 * scale)), (char_cx - int(55 * scale), neck_y - int(25 * scale)), (char_cx - int(68 * scale), neck_y - int(65 * scale) + arm_wave)], fill="#090d16", width=max(2, int(6 * scale)))
+        draw.line([(char_cx + int(24 * scale), neck_y + int(16 * scale)), (char_cx + int(55 * scale), neck_y - int(25 * scale)), (char_cx + int(68 * scale), neck_y - int(65 * scale) - arm_wave)], fill="#090d16", width=max(2, int(6 * scale)))
+
+        _draw_vector_star(draw, char_cx + int(55 * scale), head_y - int(55 * scale), int(18 * scale))
+        _draw_vector_star(draw, char_cx - int(75 * scale), head_y - int(55 * scale), int(16 * scale))
 
 
 def create_cover_image(story: dict[str, Any], output_dir: Path, height: int) -> Path:
@@ -856,7 +1091,7 @@ def create_scene_cards(
     *,
     oversample: int = CARD_OVERSAMPLE,
     scene_lengths: list[float] | None = None,
-    fps: int = 15,
+    fps: int = STORY_FPS,
 ) -> list[Path]:
     """Render scene cards at 2x: includes animated action character performing story actions with full environments."""
     unit_height = height * max(1, oversample)
@@ -956,14 +1191,23 @@ def synthesize_narration(text: str, language: str, output_file: Path, settings: 
             log(f"ElevenLabs недоступен ({e}). Пробую Edge Neural…")
 
     # 1. Try Studio-grade Edge Neural Voice (natural pleasant female voice actress)
-    edge_tts_bin = shutil.which("edge-tts")
-    if not engine and edge_tts_bin:
+    edge_tts_cmd: list[str] | None = None
+    if shutil.which("edge-tts"):
+        edge_tts_cmd = [shutil.which("edge-tts")]
+    else:
+        try:
+            import edge_tts  # noqa: F401
+            edge_tts_cmd = [sys.executable, "-m", "edge_tts"]
+        except ImportError:
+            pass
+
+    if not engine and edge_tts_cmd:
         voice = os.getenv("VOICE_NAME", "").strip() or ("ru-RU-SvetlanaNeural" if language.startswith("ru") else "en-US-JennyNeural")
         temp_mp3 = output_file.with_suffix(".edge.mp3")
         try:
             log(f"Озвучиваю приятным женским нейроголосом Edge Neural ({voice})…")
-            cmd = [edge_tts_bin, "--voice", voice, "--rate=+0%", "--text", clean_text, "--write-media", str(temp_mp3)]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=14)
+            cmd = [*edge_tts_cmd, "--voice", voice, "--rate=+0%", "--text", clean_text, "--write-media", str(temp_mp3)]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             if res.returncode == 0 and temp_mp3.is_file() and temp_mp3.stat().st_size > 500:
                 run_command([
                     ffmpeg_executable(), "-y", "-i", str(temp_mp3),
@@ -1176,7 +1420,7 @@ def render_story(story: dict[str, Any], job: dict[str, Any], settings: Settings,
     audio_duration = probe_duration(voice_file, log)
     words, scene_lengths = _scene_timeline(story, audio_duration, CROSSFADE_SECONDS, STORY_FPS)
     cover = create_cover_image(story, output_dir, height)
-    cards = create_scene_cards(story, output_dir, height, scene_lengths=scene_lengths)
+    cards = create_scene_cards(story, output_dir, height, scene_lengths=scene_lengths, fps=STORY_FPS)
     srt_file = output_dir / "story.srt"
     ass_file = output_dir / "story.ass"
     write_captions(words, 0, width, height, srt_file, ass_file)
@@ -1188,7 +1432,7 @@ def render_story(story: dict[str, Any], job: dict[str, Any], settings: Settings,
     if use_anim:
         log("Оживляю кадры: применяю покадровую stickman-анимацию персонажей и сцен…")
 
-    graph = build_story_filtergraph(scene_lengths, width, height, subtitle_path=subtitle, is_animated=use_anim)
+    graph = build_story_filtergraph(scene_lengths, width, height, subtitle_path=subtitle, is_animated=use_anim, fps=STORY_FPS)
     output_video = output_dir / "story-reel.mp4"
     audio_index = len(input_cards)
     fade_out_start = max(0.0, audio_duration - 0.8)
