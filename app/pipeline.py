@@ -171,7 +171,7 @@ def downloader_network_error(message: str) -> str | None:
 def download_source(url: str, source_dir: Path, settings: Settings, log: Log) -> Path:
     source_dir.mkdir(parents=True, exist_ok=True)
     template = str(source_dir / "source.%(ext)s")
-    command = [
+    base_command = [
         sys.executable, "-m", "yt_dlp",
         "--no-playlist", "--no-progress", "--restrict-filenames",
         "--retries", "3", "--extractor-retries", "3", "--socket-timeout", "30",
@@ -179,43 +179,86 @@ def download_source(url: str, source_dir: Path, settings: Settings, log: Log) ->
         "-f", "bv*+ba/b", "-o", template,
     ]
     if settings.ytdlp_impersonate:
-        command.extend(["--impersonate", settings.ytdlp_impersonate])
+        base_command.extend(["--impersonate", settings.ytdlp_impersonate])
     if settings.ytdlp_proxy:
-        command.extend(["--proxy", settings.ytdlp_proxy])
+        base_command.extend(["--proxy", settings.ytdlp_proxy])
     if settings.ytdlp_force_ipv4:
-        command.append("--force-ipv4")
+        base_command.append("--force-ipv4")
     # A weak CPU can be made unusable by an accidental multi-hour VOD or 40 GB source.
     # Set either value to 0 in .env to explicitly remove that guard.
     if settings.max_source_minutes:
-        command.extend(["--match-filter", f"duration <= {settings.max_source_minutes * 60}"])
+        base_command.extend(["--match-filter", f"duration <= {settings.max_source_minutes * 60}"])
     if settings.max_source_mb:
-        command.extend(["--max-filesize", f"{settings.max_source_mb}M"])
-    command.append(url)
+        base_command.extend(["--max-filesize", f"{settings.max_source_mb}M"])
+
+    cookie_path: Path | None = None
     if settings.ytdlp_cookies_file:
-        cookie_path = Path(settings.ytdlp_cookies_file)
-        if cookie_path.is_file():
-            command[3:3] = ["--cookies", str(cookie_path)]
+        cand = Path(settings.ytdlp_cookies_file)
+        if cand.is_file():
+            cookie_path = cand
         else:
             log("Файл cookies из YTDLP_COOKIES_FILE не найден; пробую без него.")
-    try:
-        run_command(command, log)
-    except PipelineError as error:
-        message = str(error)
+    if not cookie_path:
+        for auto_cand in (Path("/data/cookies.txt"), Path("./data/cookies.txt"), Path("cookies.txt")):
+            if auto_cand.is_file() and auto_cand.stat().st_size > 10:
+                cookie_path = auto_cand
+                log(f"Автоматически обнаружен файл cookies: {cookie_path.name}")
+                break
+
+    if cookie_path:
+        base_command.extend(["--cookies", str(cookie_path)])
+
+    # Client strategies against datacenter bot detection:
+    # 1) Android + Web client with webpage/configs skip (bypasses bot challenge on cloud IPs)
+    # 2) Mobile Web + Android client
+    # 3) iOS + Mobile Web
+    # 4) Raw fallback
+    client_strategies: list[list[str]] = [
+        ["--extractor-args", "youtube:player_client=android,web;player_skip=webpage,configs"],
+        ["--extractor-args", "youtube:player_client=mweb,android"],
+        ["--extractor-args", "youtube:player_client=ios,mweb"],
+        [],
+    ]
+
+    last_error: Exception | None = None
+    for attempt_idx, strategy in enumerate(client_strategies):
+        command = list(base_command)
+        command.extend(strategy)
+        command.append(url)
+        try:
+            run_command(command, log)
+            files = [path for path in source_dir.iterdir() if path.is_file() and path.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}]
+            if files:
+                return max(files, key=lambda path: path.stat().st_size)
+        except PipelineError as error:
+            last_error = error
+            message = str(error)
+            lowered = message.lower()
+            friendly = downloader_network_error(message)
+            if friendly:
+                raise PipelineError(friendly) from error
+            if "does not pass" in message or "max-filesize" in lowered:
+                raise PipelineError(
+                    "Источник превышает безопасный лимит этого профиля. Измените MAX_SOURCE_MINUTES "
+                    "или MAX_SOURCE_MB в .env, если на диске достаточно места."
+                ) from error
+            if "sign in to confirm" in lowered or "bot" in lowered:
+                if attempt_idx < len(client_strategies) - 1:
+                    log(f"YouTube запросил проверку бота. Переключаю клиент на мобильный профиль ({attempt_idx + 1}/{len(client_strategies)})...")
+                    continue
+            raise
+
+    if last_error:
+        message = str(last_error)
         lowered = message.lower()
-        friendly = downloader_network_error(message)
-        if friendly:
-            raise PipelineError(friendly) from error
-        if "Sign in to confirm" in message or "bot" in lowered:
+        if "sign in to confirm" in lowered or "bot" in lowered:
             raise PipelineError(
-                "YouTube запросил проверку доступа. Обновите yt-dlp и, если у вас есть право "
-                "просмотра, укажите Netscape cookies через YTDLP_COOKIES_FILE."
-            ) from error
-        if "does not pass" in message or "max-filesize" in lowered:
-            raise PipelineError(
-                "Источник превышает безопасный лимит этого профиля. Измените MAX_SOURCE_MINUTES "
-                "или MAX_SOURCE_MB в .env, если на диске достаточно места."
-            ) from error
-        raise
+                "YouTube в облаке требует проверку от ботов. Положите файл cookies.txt от вашего YouTube "
+                "в папку data/cookies.txt (через расширение браузера 'Get cookies.txt LOCALLY'), "
+                "либо создавайте авторские видео через Story Studio!"
+            ) from last_error
+        raise last_error
+
     files = [path for path in source_dir.iterdir() if path.is_file() and path.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}]
     if not files:
         raise PipelineError("yt-dlp завершился, но видеофайл не был создан.")
