@@ -486,6 +486,9 @@ def render_clip(
     height: int,
     settings: Settings,
     log: Log,
+    *,
+    burn_subtitles: bool = True,
+    add_sfx: bool = False,
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     width = int(round(height * 9 / 16 / 2) * 2)
@@ -493,32 +496,46 @@ def render_clip(
     mp4_file = output_dir / f"{clip_name}.mp4"
     srt_file = output_dir / f"{clip_name}.srt"
     ass_file = output_dir / f"{clip_name}.ass"
+    thumb_file = output_dir / f"{clip_name}.jpg"
     words = [word for word in all_words if word.end >= candidate.start and word.start <= candidate.end]
     write_captions(words, candidate.start, width, height, srt_file, ass_file)
     # Input is centered over a blurred 9:16 copy so no speech/presenter is cropped away.
     subtitles = str(ass_file).replace("\\", "\\\\").replace(":", "\\:").replace("'", r"\'")
+    sub_filter = f",subtitles=filename='{subtitles}'" if burn_subtitles else ""
     filters = (
         f"[0:v]split=2[bg][fg];"
         f"[bg]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},boxblur=20:10[blur];"
         f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease[front];"
-        f"[blur][front]overlay=(W-w)/2:(H-h)/2,subtitles=filename='{subtitles}'[video]"
+        f"[blur][front]overlay=(W-w)/2:(H-h)/2{sub_filter},format=yuv420p[video]"
     )
     duration = max(.25, candidate.end - candidate.start)
     command = [
         ffmpeg_executable(), "-y", "-ss", f"{candidate.start:.3f}", "-i", str(source), "-t", f"{duration:.3f}",
         "-filter_complex", filters, "-map", "[video]", "-map", "0:a?",
         "-threads", str(settings.ffmpeg_threads), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(mp4_file),
     ]
     log(f"Рендер {clip_number}: {candidate.start:.0f}–{candidate.end:.0f} сек, вертикальное видео с субтитрами…")
     run_command(command, log)
     if not mp4_file.is_file() or mp4_file.stat().st_size < 1024:
         raise PipelineError(f"Не был создан готовый файл {clip_name}.")
+
+    try:
+        thumb_pos = min(max(0.5, duration * 0.4), 2.5)
+        run_command([
+            ffmpeg_executable(), "-y", "-ss", f"{thumb_pos:.2f}", "-i", str(mp4_file),
+            "-vframes", "1", "-q:v", "3", str(thumb_file),
+        ], lambda _: None)
+    except Exception:
+        pass
+
     return {
         **candidate.as_dict(),
         "duration": round(duration, 2),
         "video": mp4_file.name,
         "subtitles": srt_file.name,
+        "thumbnail": thumb_file.name if thumb_file.is_file() else None,
     }
 
 
@@ -559,7 +576,10 @@ def run_pipeline(job: dict, settings: Settings, log: Log) -> list[dict]:
     log(f"Выбрано моментов: {len(selected)} из {len(candidates)} кандидатов.")
 
     clips = [
-        render_clip(source, candidate, words, index, output_dir, job["render_height"], settings, log)
+        render_clip(
+            source, candidate, words, index, output_dir, job["render_height"],
+            settings, log, add_sfx=bool(job.get("add_sfx")),
+        )
         for index, candidate in enumerate(selected, start=1)
     ]
     write_json(output_dir / "clips.json", clips)

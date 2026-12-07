@@ -25,6 +25,7 @@ class CreateStory(BaseModel):
     duration_seconds: Literal[30, 45, 60, 90] = 45
     visual_style: Literal["cinematic", "comic", "minimal"] = "cinematic"
     render_height: Literal[720, 1080] = 720
+    background_music: Literal["none", "lofi", "ambient"] = "lofi"
     cloud_processing_allowed: bool = False
     ai_disclosure_confirmed: bool = False
 
@@ -59,6 +60,7 @@ class CreateJob(BaseModel):
     min_seconds: int = Field(default=20, ge=10, le=90)
     max_seconds: int = Field(default=50, ge=15, le=150)
     render_height: Literal[720, 1080] = 720
+    add_sfx: bool = False
     cloud_processing_allowed: bool = False
     rights_confirmed: bool = False
 
@@ -68,6 +70,22 @@ class CreateJob(BaseModel):
             raise ValueError("Максимальная длительность должна быть больше минимальной.")
         if not self.rights_confirmed:
             raise ValueError("Подтвердите, что у вас есть права на обработку видео.")
+        return self
+
+
+class RecutClipRequest(BaseModel):
+    clip_index: int = Field(ge=1, le=20)
+    start: float = Field(ge=0.0)
+    end: float = Field(gt=0.0)
+    render_height: Literal[720, 1080] = 720
+    subtitles: bool = True
+
+    @model_validator(mode="after")
+    def validate_range(self) -> "RecutClipRequest":
+        if self.end <= self.start:
+            raise ValueError("Время окончания должно быть больше времени начала.")
+        if self.end - self.start < 2.0:
+            raise ValueError("Минимальная длительность клипа — 2 секунды.")
         return self
 
 
@@ -192,14 +210,52 @@ def delete_job(job_id: str) -> dict[str, bool]:
     return {"deleted": True}
 
 
+@app.delete("/api/jobs/{job_id}/clips/{clip_index}")
+def delete_clip(job_id: str, clip_index: int) -> dict[str, bool]:
+    deleted = manager.delete_clip(job_id, clip_index)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Клип не найден.")
+    return {"deleted": True}
+
+
+@app.post("/api/jobs/{job_id}/recut")
+def recut_clip(job_id: str, payload: RecutClipRequest) -> dict:
+    try:
+        return manager.recut_clip(
+            job_id=job_id,
+            clip_index=payload.clip_index,
+            start=payload.start,
+            end=payload.end,
+            render_height=payload.render_height,
+            burn_subtitles=payload.subtitles,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=422, detail=str(err)) from err
+    except PipelineError as err:
+        raise HTTPException(status_code=500, detail=str(err)) from err
+
+
+@app.get("/api/library")
+def library() -> dict:
+    return manager.list_library()
+
+
 @app.get("/api/jobs/{job_id}/files/{filename}")
 def get_file(job_id: str, filename: str) -> FileResponse:
     path = manager.file_path(job_id, filename)
     if not path:
         raise HTTPException(status_code=404, detail="Файл не найден.")
     media_type = {
-        ".mp4": "video/mp4", ".wav": "audio/wav", ".srt": "application/x-subrip",
-        ".txt": "text/plain; charset=utf-8", ".json": "application/json",
+        ".mp4": "video/mp4",
+        ".wav": "audio/wav",
+        ".srt": "application/x-subrip",
+        ".txt": "text/plain; charset=utf-8",
+        ".json": "application/json",
+        ".md": "text/markdown; charset=utf-8",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
     }.get(path.suffix.lower(), "application/octet-stream")
     # No Content-Disposition: attachment here: the same endpoint is used by <video>.
     # The UI's explicit download links carry the HTML `download` attribute.

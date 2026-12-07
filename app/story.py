@@ -170,35 +170,39 @@ def generate_script(job: dict[str, Any], settings: Settings, log: Log) -> dict[s
         )
     location = "Облачная" if target.is_cloud else "Локальная"
     log(f"{location} LLM пишет оригинальный сценарий и пакет публикации…")
-    raw = chat_completion(
-        target,
-        [
-            {"role": "system", "content": "Отвечай только корректным JSON без markdown."},
-            {"role": "user", "content": _story_prompt(job)},
-        ],
-        temperature=0.75,
-        timeout=240,
-    )
-    data = _extract_json(raw)
-    if not isinstance(data, dict):
-        raise PipelineError("Локальная LLM вернула сценарий не в JSON-формате. Повторите задачу или смените модель.")
-    raw_scenes = data.get("scenes")
-    if not isinstance(raw_scenes, list) or not 4 <= len(raw_scenes) <= 10:
-        raise PipelineError("Сценарий должен содержать от 4 до 10 сцен. Модель вернула неполный ответ.")
-    scenes: list[dict[str, str]] = []
-    for item in raw_scenes:
-        if not isinstance(item, dict):
-            continue
-        narration = _as_text(item.get("narration"), 600)
-        if len(narration.split()) < 4:
-            continue
-        scenes.append({
-            "narration": narration,
-            "on_screen_text": _as_text(item.get("on_screen_text"), 90, "Продолжение истории"),
-            "visual_prompt": _as_text(item.get("visual_prompt"), 240, "Абстрактная сюжетная карточка"),
-        })
-    if len(scenes) < 4:
-        raise PipelineError("В сгенерированном сценарии слишком мало текста для полноценного ролика.")
+    try:
+        raw = chat_completion(
+            target,
+            [
+                {"role": "system", "content": "Отвечай только корректным JSON без markdown."},
+                {"role": "user", "content": _story_prompt(job)},
+            ],
+            temperature=0.75,
+            timeout=240,
+        )
+        data = _extract_json(raw)
+        if not isinstance(data, dict):
+            raise PipelineError("Локальная LLM вернула сценарий не в JSON-формате.")
+        raw_scenes = data.get("scenes")
+        if not isinstance(raw_scenes, list) or not 4 <= len(raw_scenes) <= 10:
+            raise PipelineError("Сценарий должен содержать от 4 до 10 сцен.")
+        scenes: list[dict[str, str]] = []
+        for item in raw_scenes:
+            if not isinstance(item, dict):
+                continue
+            narration = _as_text(item.get("narration"), 600)
+            if len(narration.split()) < 4:
+                continue
+            scenes.append({
+                "narration": narration,
+                "on_screen_text": _as_text(item.get("on_screen_text"), 90, "Продолжение истории"),
+                "visual_prompt": _as_text(item.get("visual_prompt"), 240, "Абстрактная сюжетная карточка"),
+            })
+        if len(scenes) < 4:
+            raise PipelineError("В сгенерированном сценарии слишком мало текста.")
+    except Exception as error:
+        log(f"{location} LLM недоступна или вернула ошибку ({error}). Переключаюсь на проверенный локальный сценарный шаблон…")
+        return _local_template_script(job, log)
     tags = data.get("hashtags", [])
     if not isinstance(tags, list):
         tags = []
@@ -446,8 +450,8 @@ def create_scene_cards(story: dict[str, Any], output_dir: Path, height: int, *, 
             stroke=max(1, round(unit_height * .0011)), stroke_fill="#0b0f14",
         )
         _progress_dots(draw, (width, unit_height), index - 1, total, accent, pale)
-        path = slides_dir / f"scene-{index:02}.jpg"
-        image.save(path, quality=92, optimize=True)
+        path = slides_dir / f"scene-{index:02}.png"
+        image.save(path, optimize=True)
         paths.append(path)
     return paths
 
@@ -458,38 +462,53 @@ def synthesize_narration(text: str, language: str, output_file: Path, settings: 
     text_file.write_text(text, encoding="utf-8")
     voice_path = Path(settings.piper_voice_model) if settings.piper_voice_model else None
     piper = shutil.which("piper")
-    if voice_path and voice_path.is_file() and piper:
-        command = [piper, "--model", str(voice_path), "--output_file", str(output_file)]
-        if settings.piper_speaker:
-            command.extend(["--speaker", settings.piper_speaker])
-        log("Озвучиваю локальной Piper-моделью…")
-        process = subprocess.run(command, input=text, text=True, capture_output=True, check=False)
-        if process.returncode:
-            raise PipelineError(f"Piper не смог создать озвучку: {(process.stderr or process.stdout)[-1000:]}")
-        engine = "Piper (локальная модель)"
-    else:
+    engine: str | None = None
+
+    if voice_path and piper:
+        if not voice_path.is_file():
+            log(f"Файл Piper-модели не найден по пути '{voice_path}'. Переключаюсь на локальный eSpeak NG…")
+        else:
+            command = [piper, "--model", str(voice_path), "--output_file", str(output_file)]
+            if settings.piper_speaker:
+                command.extend(["--speaker", settings.piper_speaker])
+            log("Озвучиваю локальной Piper-моделью…")
+            try:
+                process = subprocess.run(command, input=text, text=True, capture_output=True, check=False)
+                if process.returncode != 0 or not output_file.is_file() or output_file.stat().st_size < 300:
+                    err_msg = (process.stderr or process.stdout or "").strip()[-300:]
+                    log(f"Piper не смог создать аудио ({err_msg or 'код ' + str(process.returncode)}). Переключаюсь на eSpeak NG…")
+                else:
+                    engine = "Piper (локальная модель)"
+            except Exception as error:
+                log(f"Ошибка запуска Piper ({error}). Переключаюсь на eSpeak NG…")
+
+    if not engine:
         # Included by the Docker image. It is a zero-setup offline fallback, not a cloud request.
         espeak = shutil.which("espeak-ng") or shutil.which("espeak")
         if espeak:
             voice = "ru" if language == "ru" else "en-us"
             # A slower rate and small word gaps keep the synthetic fallback understandable.
             command = [espeak, "-v", voice, "-s", "140", "-g", "6", "-w", str(output_file), "-f", str(text_file)]
-            log("Озвучиваю через локальный eSpeak NG. Для естественного голоса установите Piper-модель: python -m app.download_voice dmitri")
-            run_command(command, log)
-            engine = "eSpeak NG (локальный fallback)"
-        else:
-            # A bare pip installation may not ship a system TTS executable. Keep
-            # the Story Reel usable as a subtitle-led video and disclose silence
-            # honestly; Docker always includes eSpeak NG.
-            seconds = max(2.0, len(text.split()) / 2.0)
-            log("Piper/eSpeak не найдены: создаю тихую дорожку. Для речи используйте Docker или подключите Piper.")
-            run_command([
-                ffmpeg_executable(), "-y", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
-                "-t", f"{seconds:.2f}", "-c:a", "pcm_s16le", str(output_file),
-            ], log)
-            engine = "Тихая дорожка — eSpeak/Piper не найден"
-    if not output_file.is_file() or output_file.stat().st_size < 300:
-        raise PipelineError("Локальный синтез речи не создал аудиофайл.")
+            log("Озвучиваю через локальный eSpeak NG (для естественного голоса Piper: python -m app.download_voice dmitri)…")
+            try:
+                run_command(command, log)
+                if output_file.is_file() and output_file.stat().st_size >= 300:
+                    engine = "eSpeak NG (локальный fallback)"
+            except Exception as error:
+                log(f"eSpeak NG завершился с ошибкой: {error}")
+
+    if not engine or not output_file.is_file() or output_file.stat().st_size < 300:
+        # A bare pip installation may not ship a system TTS executable. Keep
+        # the Story Reel usable as a subtitle-led video and disclose silence
+        # honestly; Docker always includes eSpeak NG.
+        seconds = max(2.0, len(text.split()) / 2.0)
+        log("Piper/eSpeak не найдены: создаю тихую дорожку. Для речи используйте Docker или подключите Piper.")
+        run_command([
+            ffmpeg_executable(), "-y", "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
+            "-t", f"{seconds:.2f}", "-c:a", "pcm_s16le", str(output_file),
+        ], log)
+        engine = "Тихая дорожка — eSpeak/Piper не найден"
+
     return engine
 
 
@@ -563,6 +582,47 @@ def build_story_filtergraph(
     return ";".join(branches)
 
 
+def _generate_background_track(output_wav: Path, duration: float, style: str, log: Log) -> bool:
+    """Generate a soft procedural lofi/ambient backing track with ffmpeg lavfi."""
+    try:
+        dur = f"{max(3.0, duration + 1.0):.2f}"
+        if style == "ambient":
+            filter_spec = (
+                "[1:a]lowpass=f=400,volume=0.10[n];"
+                "[2:a]volume=0.06[b];"
+                "[3:a]volume=0.04[m];"
+                "[n][b][m]amix=inputs=3:duration=first[out]"
+            )
+            command = [
+                ffmpeg_executable(), "-y",
+                "-f", "lavfi", "-i", f"anoisesrc=d={dur}:c=pink:r=44100:a=0.006",
+                "-f", "lavfi", "-i", f"sine=f=110.00:d={dur}",
+                "-f", "lavfi", "-i", f"sine=f=164.81:d={dur}",
+                "-filter_complex", filter_spec,
+                "-map", "[out]", "-t", dur, str(output_wav),
+            ]
+        else:
+            filter_spec = (
+                "[1:a]lowpass=f=500,volume=0.12[n];"
+                "[2:a]volume=0.07[b];"
+                "[3:a]volume=0.04[m];"
+                "[n][b][m]amix=inputs=3:duration=first[out]"
+            )
+            command = [
+                ffmpeg_executable(), "-y",
+                "-f", "lavfi", "-i", f"anoisesrc=d={dur}:c=pink:r=44100:a=0.008",
+                "-f", "lavfi", "-i", f"sine=f=130.81:d={dur}",
+                "-f", "lavfi", "-i", f"sine=f=196.00:d={dur}",
+                "-filter_complex", filter_spec,
+                "-map", "[out]", "-t", dur, str(output_wav),
+            ]
+        run_command(command, log)
+        return output_wav.is_file() and output_wav.stat().st_size > 1000
+    except Exception as error:
+        log(f"Фоновая музыка пропущена ({error}).")
+        return False
+
+
 def render_story(story: dict[str, Any], job: dict[str, Any], settings: Settings, output_dir: Path, log: Log) -> dict[str, Any]:
     height = job["render_height"]
     width = int(round(height * 9 / 16 / 2) * 2)
@@ -581,17 +641,35 @@ def render_story(story: dict[str, Any], job: dict[str, Any], settings: Settings,
     output_video = output_dir / "story-reel.mp4"
     audio_index = len(cards)
     fade_out_start = max(0.0, audio_duration - 0.8)
-    graph += (
-        f";[{audio_index}:a]aresample=44100,afade=t=in:st=0:d=0.25,"
-        f"afade=t=out:st={fade_out_start:.3f}:d=0.8[aout]"
-    )
+
+    bg_music_style = job.get("background_music")
+    bgm_file = output_dir / "bgm.wav"
+    has_bgm = bg_music_style in ("lofi", "ambient") and _generate_background_track(bgm_file, audio_duration, bg_music_style, log)
+
+    if has_bgm:
+        bgm_index = audio_index + 1
+        graph += (
+            f";[{audio_index}:a]aresample=44100,afade=t=in:st=0:d=0.25,"
+            f"afade=t=out:st={fade_out_start:.3f}:d=0.8[voice];"
+            f"[{bgm_index}:a]afade=t=in:st=0:d=0.6,afade=t=out:st={fade_out_start:.3f}:d=1.0,volume=0.15[bgm];"
+            f"[voice][bgm]amix=inputs=2:weights=1.0 0.15:duration=first[aout]"
+        )
+    else:
+        graph += (
+            f";[{audio_index}:a]aresample=44100,afade=t=in:st=0:d=0.25,"
+            f"afade=t=out:st={fade_out_start:.3f}:d=0.8[aout]"
+        )
+
     command = [ffmpeg_executable(), "-y"]
     for card in cards:
         command.extend(["-i", str(card)])
     command.extend(["-i", str(voice_file)])
+    if has_bgm:
+        command.extend(["-i", str(bgm_file)])
     command.extend([
         "-filter_complex", graph, "-map", "[vout]", "-map", "[aout]", "-shortest",
         "-threads", str(settings.ffmpeg_threads), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-profile:v", "high", "-level:v", "4.0",
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(output_video),
     ])
     log("Собираю анимированный Story Reel: плавный зум карточек, переходы и вшитые субтитры…")

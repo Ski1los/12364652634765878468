@@ -1,6 +1,7 @@
 """In-process background queue and durable job state for a single local instance."""
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 import traceback
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .pipeline import PipelineError, remove_job_files, run_pipeline
+from .pipeline import Candidate, PipelineError, Word, remove_job_files, render_clip, run_pipeline
 from .planner import run_plan_pipeline
 from .story import run_story_pipeline
 from .settings import Settings
@@ -62,6 +63,7 @@ class JobManager:
             "min_seconds": payload["min_seconds"],
             "max_seconds": payload["max_seconds"],
             "render_height": payload["render_height"],
+            "add_sfx": payload.get("add_sfx", False),
             "cloud_processing_allowed": payload.get("cloud_processing_allowed", False),
             "status": "queued",
             "stage": "queued",
@@ -89,6 +91,7 @@ class JobManager:
             "duration_seconds": payload["duration_seconds"],
             "visual_style": payload["visual_style"],
             "render_height": payload["render_height"],
+            "background_music": payload.get("background_music", "lofi"),
             "cloud_processing_allowed": payload.get("cloud_processing_allowed", False),
             "status": "queued",
             "stage": "queued",
@@ -258,6 +261,177 @@ class JobManager:
         if output_dir not in path.parents or not path.is_file():
             return None
         return path
+
+    def recut_clip(
+        self,
+        job_id: str,
+        clip_index: int,
+        start: float,
+        end: float,
+        render_height: int = 720,
+        burn_subtitles: bool = True,
+    ) -> dict[str, Any]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job or job.get("status") != "completed" or job.get("kind") != "clip":
+                raise ValueError("Задача не найдена или не является завершённой нарезкой видео.")
+            clips = list(job.get("clips") or [])
+            if not 1 <= clip_index <= len(clips):
+                raise ValueError(f"Некорректный номер клипа: {clip_index}.")
+
+        job_dir = self.settings.jobs_dir / job_id
+        source_dir = job_dir / "source"
+        sources = (
+            list(source_dir.glob("*.mp4"))
+            + list(source_dir.glob("*.mkv"))
+            + list(source_dir.glob("*.webm"))
+            + list(source_dir.glob("source.*"))
+        )
+        if not sources:
+            raise ValueError("Исходный видеофайл больше не доступен на сервере.")
+        source_file = sources[0]
+
+        transcript_file = job_dir / "transcript.json"
+        all_words: list[Word] = []
+        if transcript_file.is_file():
+            try:
+                data = json.loads(transcript_file.read_text(encoding="utf-8"))
+                all_words = [Word(w["start"], w["end"], w["text"]) for w in data.get("words", [])]
+            except Exception:
+                pass
+
+        output_dir = job_dir / "output"
+        existing_clip = clips[clip_index - 1]
+        title = existing_clip.get("title", f"Клип {clip_index}")
+        candidate = Candidate(
+            start=start,
+            end=end,
+            score=existing_clip.get("score", 1.0),
+            title=title,
+            reason="Ручная подгонка границ",
+        )
+
+        log = lambda msg: self._log(job_id, f"[Подрезка #{clip_index}] {msg}")
+        updated_clip = render_clip(
+            source=source_file,
+            candidate=candidate,
+            all_words=all_words,
+            clip_number=clip_index,
+            output_dir=output_dir,
+            height=render_height,
+            settings=self.settings,
+            log=log,
+            burn_subtitles=burn_subtitles,
+        )
+
+        with self._lock:
+            clips[clip_index - 1] = updated_clip
+            job["clips"] = clips
+            job["updated_at"] = now()
+            self._save(job)
+            write_json(output_dir / "clips.json", clips)
+            return updated_clip
+
+    def delete_clip(self, job_id: str, clip_index: int) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job or job.get("status") != "completed" or job.get("kind") != "clip":
+                return False
+            clips = list(job.get("clips") or [])
+            if not 1 <= clip_index <= len(clips):
+                return False
+            target_clip = clips.pop(clip_index - 1)
+            job["clips"] = clips
+            job["updated_at"] = now()
+            self._save(job)
+
+        output_dir = self.settings.jobs_dir / job_id / "output"
+        for key in ("video", "subtitles", "thumbnail"):
+            fname = target_clip.get(key)
+            if fname:
+                (output_dir / fname).unlink(missing_ok=True)
+                (output_dir / Path(fname).with_suffix(".ass").name).unlink(missing_ok=True)
+        write_json(output_dir / "clips.json", clips)
+        return True
+
+    def list_library(self) -> dict[str, Any]:
+        with self._lock:
+            completed_jobs = [dict(j) for j in self._jobs.values() if j.get("status") == "completed"]
+
+        items: list[dict[str, Any]] = []
+        total_bytes = 0
+
+        for job in completed_jobs:
+            jid = job["id"]
+            created = job.get("created_at")
+            output_dir = self.settings.jobs_dir / jid / "output"
+
+            if job.get("kind") == "story" and job.get("story"):
+                s = job["story"]
+                vid = s.get("video")
+                size = (output_dir / vid).stat().st_size if vid and (output_dir / vid).is_file() else 0
+                total_bytes += size
+                items.append({
+                    "id": f"{jid}-story",
+                    "job_id": jid,
+                    "kind": "story",
+                    "title": s.get("title", "Story Reel"),
+                    "hook": s.get("hook", ""),
+                    "description": s.get("description", ""),
+                    "duration": s.get("duration", 0),
+                    "created_at": created,
+                    "video": vid,
+                    "thumbnail": s.get("thumbnail"),
+                    "subtitles": s.get("subtitles"),
+                    "audio": s.get("audio"),
+                    "content_pack": s.get("content_pack"),
+                    "hashtags": s.get("hashtags", []),
+                    "file_size": size,
+                })
+            elif job.get("kind") == "clip" and job.get("clips"):
+                for idx, c in enumerate(job["clips"], start=1):
+                    vid = c.get("video")
+                    size = (output_dir / vid).stat().st_size if vid and (output_dir / vid).is_file() else 0
+                    total_bytes += size
+                    items.append({
+                        "id": f"{jid}-clip-{idx}",
+                        "job_id": jid,
+                        "clip_index": idx,
+                        "kind": "clip",
+                        "title": c.get("title", f"Клип {idx}"),
+                        "reason": c.get("reason", ""),
+                        "duration": c.get("duration", 0),
+                        "start": c.get("start", 0),
+                        "end": c.get("end", 0),
+                        "created_at": created,
+                        "video": vid,
+                        "thumbnail": c.get("thumbnail"),
+                        "subtitles": c.get("subtitles"),
+                        "file_size": size,
+                    })
+            elif job.get("kind") == "plan" and job.get("plan"):
+                p = job["plan"]
+                f = p.get("file")
+                size = (output_dir / f).stat().st_size if f and (output_dir / f).is_file() else 0
+                total_bytes += size
+                items.append({
+                    "id": f"{jid}-plan",
+                    "job_id": jid,
+                    "kind": "plan",
+                    "title": p.get("positioning", "Контент-план"),
+                    "plan_days": p.get("plan_days", 7),
+                    "created_at": created,
+                    "file": f,
+                    "file_size": size,
+                })
+
+        items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+        return {
+            "items": items,
+            "total_count": len(items),
+            "total_bytes": total_bytes,
+            "total_mb": round(total_bytes / (1024 * 1024), 1),
+        }
 
     def archive_path(self, job_id: str) -> Path | None:
         """Build a compact creator kit without exposing sources or internal job state."""

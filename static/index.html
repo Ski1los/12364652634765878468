@@ -10,7 +10,12 @@
 <body>
   <header class="topbar">
     <a class="brand" href="#top" aria-label="ClipLab Local">clip<span>lab</span><em>local</em></a>
-    <div class="local-status"><i></i><span>Local-first · без водяного знака</span></div>
+    <div class="topbar-actions">
+      <button id="theme-toggle" class="theme-toggle" type="button" title="Переключить тему (тёмная / светлая)">
+        <span class="theme-icon">🌙</span><span class="theme-text">Тёмная тема</span>
+      </button>
+      <div class="local-status"><i></i><span>Local-first · без водяного знака</span></div>
+    </div>
   </header>
 
   <main id="top">
@@ -29,6 +34,7 @@
       <button class="tool-tab is-active" type="button" data-panel="clip-studio"><span>✂</span> Нарезка видео</button>
       <button class="tool-tab" type="button" data-panel="story-studio"><span>✦</span> Story Studio <small>LOCAL AI</small></button>
       <button class="tool-tab" type="button" data-panel="plan-studio"><span>▦</span> Creator Plan <small>7 / 14 ДНЕЙ</small></button>
+      <button class="tool-tab" type="button" data-panel="library-panel"><span>📚</span> Библиотека <small id="library-count-badge">0</small></button>
     </nav>
 
     <section id="clip-studio" class="tool-panel workspace" aria-label="Нарезать видео">
@@ -67,6 +73,7 @@
           </div>
         </fieldset>
         <label class="consent"><input id="rights" type="checkbox" required /><span>У меня есть права или разрешение на обработку этого видео.</span></label>
+        <label class="consent"><input id="add-sfx" type="checkbox" /><span>Добавлять звуковые акценты (SFX) на смешных и ярких реакциях (смех, удивление)</span></label>
         <label id="cloud-clip-consent" class="consent cloud-consent" hidden><input id="cloud-clip-allowed" type="checkbox" /><span>Разрешаю отправить только краткий текстовый digest таймкодов в выбранный облачный LLM для более точного выбора. Видео и аудио остаются на этом сервере.</span></label>
         <div id="form-error" class="form-error" role="alert" hidden></div>
         <button id="submit-button" class="submit" type="submit"><span>Найти моменты</span><b>→</b></button>
@@ -115,6 +122,13 @@
           <label>Качество
             <select id="story-height"><option value="720" selected>720 × 1280</option><option value="1080">1080 × 1920</option></select>
           </label>
+          <label>Фоновая музыка
+            <select id="story-music">
+              <option value="lofi" selected>Мягкий Lo-Fi бит (процедурный)</option>
+              <option value="ambient">Тёплый эмбиент</option>
+              <option value="none">Без музыки</option>
+            </select>
+          </label>
         </div>
         <div class="voice-note"><span>♬</span><p><strong>Озвучка без облака.</strong> По умолчанию используется локальный eSpeak NG. Добавьте Piper-модель в <code>data/voices</code> — и ролики будут озвучиваться более естественным локальным голосом.</p></div>
         <label class="consent story-consent"><input id="ai-disclosure" type="checkbox" required /><span>Я размещу понятную маркировку об автоматической/ИИ-помощи, проверю текст и не буду выдавать вымышленную историю за реальный факт.</span></label>
@@ -156,6 +170,84 @@
       </form>
       <aside class="card plan-preview"><div class="card-kicker">В ПЛАНЕ БУДЕТ</div><div class="calendar-mock"><div><b>01</b><span>Название и честный хук</span></div><div><b>02</b><span>Формат: Story Reel или Clip Finder</span></div><div><b>03</b><span>CTA и заметка для съёмки</span></div><div><b>04</b><span>Метрики и чек-лист проверки</span></div></div><p class="honest-note">Используйте план как редакторский черновик: выбирайте идеи, которые вы реально можете сделать качественно, а не публикуйте всё без проверки.</p></aside>
     </section>
+
+    <section id="library-panel" class="tool-panel library-panel" hidden aria-label="Библиотека контента">
+      <div class="library-toolbar card">
+        <div class="library-search-wrap">
+          <span class="search-icon">🔍</span>
+          <input id="library-search" type="text" placeholder="Поиск по названию, фразе или тегу…" />
+        </div>
+        <div class="library-filters">
+          <button class="lib-filter is-active" data-filter="all" type="button">Все <span id="filter-count-all">0</span></button>
+          <button class="lib-filter" data-filter="story" type="button">✦ Сторисы <span id="filter-count-story">0</span></button>
+          <button class="lib-filter" data-filter="clip" type="button">✂ Клипы <span id="filter-count-clip">0</span></button>
+          <button class="lib-filter" data-filter="plan" type="button">▦ Планы <span id="filter-count-plan">0</span></button>
+        </div>
+        <div class="library-stats">
+          <span id="library-storage-info">0 МБ</span>
+          <button id="library-refresh" class="lib-refresh-btn" type="button" title="Обновить библиотеку">↻</button>
+        </div>
+      </div>
+
+      <div id="library-empty" class="empty-state">
+        <span class="empty-mark">📚</span>
+        <h3>Библиотека пока пуста</h3>
+        <p>Создайте нарезку видео, Story Reel или контент-план. Все готовые ролики, превью и субтитры будут собраны здесь с возможностью мгновенного скачивания и удаления.</p>
+      </div>
+
+      <div id="library-grid" class="library-grid"></div>
+    </section>
+
+    <dialog id="recut-dialog" class="recut-dialog">
+      <form id="recut-form" method="dialog" class="recut-content card">
+        <header class="recut-header">
+          <div><div class="card-kicker">ОБРЕЗЧИК</div><h3>Подрезка клипа</h3></div>
+          <button type="button" id="recut-close" class="recut-close" aria-label="Закрыть">✕</button>
+        </header>
+        <p class="hint">Быстрый перерендер из сохранённого локального исходника без повторного скачивания из YouTube.</p>
+        <input type="hidden" id="recut-job-id" />
+        <input type="hidden" id="recut-clip-index" />
+        <div class="recut-field-grid">
+          <div class="recut-time-field">
+            <label for="recut-start">Начало (сек)</label>
+            <div class="recut-stepper">
+              <button type="button" class="stepper-btn" data-step="-3" data-target="recut-start">-3s</button>
+              <button type="button" class="stepper-btn" data-step="-1" data-target="recut-start">-1s</button>
+              <input type="number" id="recut-start" step="0.5" min="0" required />
+              <button type="button" class="stepper-btn" data-step="+1" data-target="recut-start">+1s</button>
+              <button type="button" class="stepper-btn" data-step="+3" data-target="recut-start">+3s</button>
+            </div>
+          </div>
+          <div class="recut-time-field">
+            <label for="recut-end">Окончание (сек)</label>
+            <div class="recut-stepper">
+              <button type="button" class="stepper-btn" data-step="-3" data-target="recut-end">-3s</button>
+              <button type="button" class="stepper-btn" data-step="-1" data-target="recut-end">-1s</button>
+              <input type="number" id="recut-end" step="0.5" min="1" required />
+              <button type="button" class="stepper-btn" data-step="+1" data-target="recut-end">+1s</button>
+              <button type="button" class="stepper-btn" data-step="+3" data-target="recut-end">+3s</button>
+            </div>
+          </div>
+        </div>
+        <div class="form-grid recut-options">
+          <label>Качество
+            <select id="recut-height">
+              <option value="720" selected>720 × 1280</option>
+              <option value="1080">1080 × 1920</option>
+            </select>
+          </label>
+          <label class="consent inline-consent">
+            <input id="recut-subtitles" type="checkbox" checked />
+            <span>Вшивать субтитры</span>
+          </label>
+        </div>
+        <div id="recut-error" class="form-error" hidden></div>
+        <div class="recut-actions">
+          <button type="button" id="recut-cancel" class="cancel-btn">Отмена</button>
+          <button type="submit" id="recut-submit" class="submit recut-submit"><span>Пересобрать клип</span><b>✂</b></button>
+        </div>
+      </form>
+    </dialog>
 
     <section class="jobs-section" aria-live="polite">
       <div class="section-heading">
