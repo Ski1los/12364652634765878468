@@ -3,9 +3,12 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+import re
+import shutil
 from typing import Literal
+import uuid
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
@@ -155,6 +158,51 @@ def create_job(payload: CreateJob) -> dict:
     except PipelineError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     return manager.create(payload.model_dump(exclude={"rights_confirmed"}))
+
+
+@app.post("/api/upload", status_code=202)
+def upload_video(
+    file: UploadFile = File(...),
+    clip_count: int = Form(3),
+    min_seconds: int = Form(20),
+    max_seconds: int = Form(50),
+    render_height: int = Form(720),
+    add_sfx: bool = Form(False),
+    cloud_processing_allowed: bool = Form(False),
+) -> dict:
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Файл не выбран.")
+    ext = Path(file.filename).suffix.lower()
+    if ext not in (".mp4", ".mov", ".mkv", ".webm", ".avi", ".ts"):
+        raise HTTPException(status_code=400, detail="Поддерживаются видеоформаты MP4, MOV, MKV, WebM.")
+    uploads_dir = settings.data_dir / "uploads"
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    clean_name = f"{uuid.uuid4().hex[:12]}_{re.sub(r'[^a-zA-Z0-9_.-]', '_', file.filename)}"
+    target_path = uploads_dir / clean_name
+    with target_path.open("wb") as buffer:
+        shutil.copyfileobj(file.file, buffer)
+
+    return manager.create({
+        "source_url": f"upload://{clean_name}",
+        "clip_count": clip_count,
+        "min_seconds": min_seconds,
+        "max_seconds": max_seconds,
+        "render_height": render_height,
+        "add_sfx": add_sfx,
+        "cloud_processing_allowed": cloud_processing_allowed,
+    })
+
+
+@app.post("/api/cookies")
+def upload_cookies(file: UploadFile = File(...)) -> dict:
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Файл не выбран.")
+    content = file.file.read()
+    if len(content) < 10:
+        raise HTTPException(status_code=400, detail="Файл cookies пустой.")
+    cookie_file = settings.data_dir / "cookies.txt"
+    cookie_file.write_bytes(content)
+    return {"status": "ok", "message": "Файл cookies.txt успешно подключен к yt-dlp!"}
 
 
 @app.post("/api/stories", status_code=202)

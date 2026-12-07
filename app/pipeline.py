@@ -64,10 +64,13 @@ class Candidate:
 
 def validate_source_url(url: str) -> str:
     """Restrict downloader input to the promised services, avoiding SSRF."""
-    parsed = urlparse(url.strip())
+    trimmed = url.strip()
+    if trimmed.startswith("upload://"):
+        return trimmed
+    parsed = urlparse(trimmed)
     host = (parsed.hostname or "").lower().rstrip(".")
     if parsed.scheme != "https" or not host:
-        raise PipelineError("Укажите полную HTTPS-ссылку на YouTube или Twitch.")
+        raise PipelineError("Укажите полную HTTPS-ссылку на YouTube или Twitch, либо загрузите файл.")
     if not any(host == domain or host.endswith("." + domain) for domain in ALLOWED_HOSTS):
         raise PipelineError("Поддерживаются только YouTube и Twitch ссылки (VOD или клип).")
     return parsed.geturl()
@@ -210,11 +213,13 @@ def download_source(url: str, source_dir: Path, settings: Settings, log: Log) ->
 
     # Client strategies against datacenter bot detection and API changes:
     # 1) Default client with browser impersonation
-    # 2) Android + Web client (mobile API bypass)
-    # 3) iOS + Web client
-    # 4) Mobile Web client
+    # 2) Smart TV embedded client (often bypasses bot challenge on datacenter IPs)
+    # 3) Android + Web client (mobile API bypass)
+    # 4) iOS + Web client
+    # 5) Mobile Web client
     client_strategies: list[list[str]] = [
         [],
+        ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"],
         ["--extractor-args", "youtube:player_client=android,web"],
         ["--extractor-args", "youtube:player_client=ios,web"],
         ["--extractor-args", "youtube:player_client=mweb,android"],
@@ -593,8 +598,19 @@ def run_pipeline(job: dict, settings: Settings, log: Log) -> list[dict]:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     url = validate_source_url(job["source_url"])
-    log("Проверяю и загружаю источник через yt-dlp…")
-    source = download_source(url, source_dir, settings, log)
+    if url.startswith("upload://"):
+        rel_name = url[len("upload://"):].strip()
+        uploaded_file = (settings.data_dir / "uploads" / rel_name).resolve()
+        uploads_root = (settings.data_dir / "uploads").resolve()
+        if not uploaded_file.is_file() or not str(uploaded_file).startswith(str(uploads_root)):
+            raise PipelineError("Загруженный видеофайл не найден на сервере.")
+        source_dir.mkdir(parents=True, exist_ok=True)
+        source = source_dir / uploaded_file.name
+        shutil.copy2(uploaded_file, source)
+        log(f"Использую локально загруженный видеофайл: {uploaded_file.name}")
+    else:
+        log("Проверяю и загружаю источник через yt-dlp…")
+        source = download_source(url, source_dir, settings, log)
     duration = probe_duration(source, log)
     if duration < job["min_seconds"]:
         raise PipelineError("Видео короче минимальной длительности клипа.")

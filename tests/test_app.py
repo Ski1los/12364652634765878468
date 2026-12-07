@@ -170,3 +170,26 @@ def test_creator_plan_request_enters_queue(monkeypatch, tmp_path):
         assert job["kind"] == "plan"
         assert job["status"] == "completed"
         assert job["plan"]["file"] == "creator-plan.md"
+
+
+def test_upload_video_and_cookies(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "runtime"))
+    with TestClient(app) as client:
+        # Upload cookies.txt
+        res = client.post(
+            "/api/cookies",
+            files={"file": ("cookies.txt", b"# Netscape HTTP Cookie File\n.youtube.com TRUE / FALSE 1700000000 SID 123\n", "text/plain")},
+        )
+        assert res.status_code == 200
+        assert (tmp_path / "runtime" / "cookies.txt").is_file()
+
+        # Upload video file
+        res = client.post(
+            "/api/upload",
+            files={"file": ("sample.mp4", b"dummy video bytes", "video/mp4")},
+            data={"clip_count": 2, "min_seconds": 15, "max_seconds": 40, "render_height": 720},
+        )
+        assert res.status_code == 202
+        data = res.json()
+        assert data["id"]
+        assert data["status"] in ("queued", "downloading", "transcribing")

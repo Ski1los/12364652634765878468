@@ -41,12 +41,28 @@
     <section id="clip-studio" class="tool-panel workspace" aria-label="Нарезать видео">
       <form id="job-form" class="card form-card">
         <div class="card-kicker">НОВАЯ ОБРАБОТКА</div>
-        <label class="url-label" for="source-url">Ссылка на видео</label>
+        <label class="url-label" for="source-url">Ссылка на видео или локальный файл</label>
         <div class="url-row">
           <span class="link-mark">↗</span>
-          <input id="source-url" name="source_url" type="url" required maxlength="2000" autocomplete="url" placeholder="https://www.youtube.com/watch?v=…" />
+          <input id="source-url" name="source_url" type="url" maxlength="2000" autocomplete="url" placeholder="https://www.youtube.com/watch?v=…" />
         </div>
-        <p class="hint">Поддерживаются YouTube и Twitch VOD/клипы. Прямые эфиры и защищённые/приватные видео не поддерживаются.</p>
+        <div class="or-separator" style="display:flex;align-items:center;text-align:center;margin:12px 0;color:var(--muted);font-size:11px;">
+          <span style="flex:1;border-bottom:1px solid var(--line);"></span>
+          <span style="padding:0 10px;">ИЛИ ЗАГРУЗИТЕ ВИДЕОФАЙЛ С УСТРОЙСТВА</span>
+          <span style="flex:1;border-bottom:1px solid var(--line);"></span>
+        </div>
+        <div class="file-upload-row" style="margin-bottom:16px;">
+          <label for="video-file-input" id="file-drop-area" style="display:flex;align-items:center;justify-content:center;gap:10px;padding:16px;border:2px dashed var(--line);border-radius:12px;background:var(--input-bg);cursor:pointer;transition:.2s;color:var(--muted);font-size:12px;">
+            <span style="font-size:20px;">📁</span>
+            <span id="upload-label">Нажмите для выбора MP4 / MOV или перетащите видео сюда</span>
+            <input id="video-file-input" type="file" accept="video/mp4,video/quicktime,video/x-matroska,video/webm" style="display:none;" />
+          </label>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0 20px;">
+          <p class="hint" style="margin:0;">Поддерживаются YouTube, Twitch и прямая загрузка MP4/MOV.</p>
+          <button id="cookies-btn" type="button" style="border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--ink);padding:5px 10px;border-radius:6px;font-size:11px;cursor:pointer;" title="Загрузить cookies.txt для обхода блокировок YouTube">🍪 Cookies.txt</button>
+          <input id="cookies-file-input" type="file" accept=".txt" style="display:none;" />
+        </div>
 
         <div class="form-grid">
           <label>Сколько клипов

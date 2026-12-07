@@ -544,6 +544,46 @@ if (recutForm) {
   });
 }
 
+// --- File Upload & Cookies Integration --------------------------------------
+const videoFileInput = document.querySelector('#video-file-input');
+const uploadLabel = document.querySelector('#upload-label');
+const fileDropArea = document.querySelector('#file-drop-area');
+const cookiesBtn = document.querySelector('#cookies-btn');
+const cookiesInput = document.querySelector('#cookies-file-input');
+
+if (videoFileInput && uploadLabel) {
+  videoFileInput.addEventListener('change', () => {
+    if (videoFileInput.files.length > 0) {
+      const f = videoFileInput.files[0];
+      const mb = (f.size / (1024 * 1024)).toFixed(1);
+      uploadLabel.textContent = `Выбран файл: ${f.name} (${mb} МБ)`;
+      document.querySelector('#source-url').value = '';
+      if (fileDropArea) {
+        fileDropArea.style.borderColor = 'var(--cyan)';
+        fileDropArea.style.color = 'var(--ink)';
+      }
+    }
+  });
+}
+
+if (cookiesBtn && cookiesInput) {
+  cookiesBtn.addEventListener('click', () => cookiesInput.click());
+  cookiesInput.addEventListener('change', async () => {
+    if (!cookiesInput.files || cookiesInput.files.length === 0) return;
+    const cFile = cookiesInput.files[0];
+    const formData = new FormData();
+    formData.append('file', cFile);
+    try {
+      const resp = await fetch('/api/cookies', { method: 'POST', body: formData });
+      const res = await resp.json();
+      if (!resp.ok) throw new Error(res.detail || 'Ошибка сохранения cookies');
+      alert('🍪 ' + (res.message || 'Файл cookies.txt подключен к yt-dlp!'));
+    } catch (err) {
+      alert('❌ Ошибка: ' + err.message);
+    }
+  });
+}
+
 // --- Form submissions ------------------------------------------------------
 
 form.addEventListener('submit', async event => {
@@ -552,8 +592,57 @@ form.addEventListener('submit', async event => {
   const minSeconds = Number(document.querySelector('#min-seconds').value);
   const maxSeconds = Number(document.querySelector('#max-seconds').value);
   if (maxSeconds <= minSeconds) return showError(errorBox, 'Максимальная длительность должна быть больше минимальной.');
+
+  const sourceUrl = document.querySelector('#source-url').value.trim();
+  const hasFile = videoFileInput && videoFileInput.files && videoFileInput.files.length > 0;
+
+  if (!sourceUrl && !hasFile) {
+    return showError(errorBox, 'Укажите ссылку на YouTube или выберите видеофайл.');
+  }
+
+  // Handle direct file upload
+  if (hasFile) {
+    const file = videoFileInput.files[0];
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('clip_count', String(document.querySelector('#clip-count').value));
+    formData.append('min_seconds', String(minSeconds));
+    formData.append('max_seconds', String(maxSeconds));
+    formData.append('render_height', String(document.querySelector('#render-height').value));
+    formData.append('add_sfx', String(document.querySelector('#add-sfx') ? document.querySelector('#add-sfx').checked : false));
+    formData.append('cloud_processing_allowed', String(document.querySelector('#cloud-clip-allowed').checked));
+
+    submitButton.disabled = true;
+    submitButton.querySelector('span').textContent = 'Загружаю видеофайл…';
+    try {
+      const response = await fetch('/api/upload', { method: 'POST', body: formData });
+      const data = await response.json();
+      if (!response.ok) throw new Error(apiError(data));
+      form.reset();
+      videoFileInput.value = '';
+      if (uploadLabel) uploadLabel.textContent = 'Нажмите для выбора MP4 / MOV или перетащите видео сюда';
+      if (fileDropArea) {
+        fileDropArea.style.borderColor = 'var(--line)';
+        fileDropArea.style.color = 'var(--muted)';
+      }
+      jobs.unshift(data);
+      render();
+      document.querySelector('.jobs-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      await refresh();
+      tgHaptic('success');
+    } catch (error) {
+      tgHaptic('error');
+      showError(errorBox, error.message || 'Не удалось загрузить видеофайл.');
+    } finally {
+      submitButton.disabled = false;
+      submitButton.querySelector('span').textContent = 'Найти моменты';
+    }
+    return;
+  }
+
+  // Handle YouTube/Twitch URL
   const payload = {
-    source_url: document.querySelector('#source-url').value.trim(),
+    source_url: sourceUrl,
     clip_count: Number(document.querySelector('#clip-count').value),
     min_seconds: minSeconds,
     max_seconds: maxSeconds,
