@@ -32,11 +32,18 @@ if echo "$TG_RESP" | grep -q '"ok":true'; then
     BOT_NAME=$(echo "$TG_RESP" | grep -o '"username":"[^"]*"' | cut -d '"' -f4)
     BOT_FIRST_NAME=$(echo "$TG_RESP" | grep -o '"first_name":"[^"]*"' | cut -d '"' -f4)
     echo "   ✅ Токен валиден! Бот: @$BOT_NAME ($BOT_FIRST_NAME)"
-    # Обновляем .env очищенным токеном, если в нем были лишние приставки
+    
+    # Исправляем .env, если токен был с приставкой или ссылкой
     if [ "$RAW_TOKEN" != "$BOT_TOKEN" ]; then
+        echo "   🔄 Исправляю TELEGRAM_BOT_TOKEN в файле .env..."
         sed -i "s|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=$BOT_TOKEN|" .env
-        mkdir -p "./data" && cp .env "./data/.env" 2>/dev/null || true
     fi
+    mkdir -p "./data" && cp .env "./data/.env" 2>/dev/null || true
+
+    # Пересоздаем контейнер bot, чтобы применить новый токен
+    echo "   🔄 Пересоздаю контейнер бота с новым токеном..."
+    docker compose up -d --force-recreate bot >/dev/null 2>&1 || docker compose restart bot >/dev/null 2>&1 || true
+    sleep 3
 else
     echo "   ❌ ОШИБКА: Telegram API отклонил токен!"
     echo "   Ответ сервера: $TG_RESP"
@@ -49,7 +56,7 @@ else
     echo "   5. Скопируйте токен (например: 7891234567:AAHfqY_ABCDEFGHIJKLMN1234567890)"
     echo "      (Токен должен содержать только цифры, двоеточие и символы, БЕЗ слова 'bot' впереди)"
     echo "   6. Вставьте его в .env: TELEGRAM_BOT_TOKEN=7891234567:AAH..."
-    echo "   7. Перезапустите бота: docker compose restart bot"
+    echo "   7. Перезапустите бота: docker compose up -d --force-recreate bot"
     exit 1
 fi
 
