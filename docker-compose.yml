@@ -54,5 +54,21 @@ services:
       - ollama:/root/.ollama
     restart: unless-stopped
 
+  # Optional Telegram Bot companion. Start it with:
+  #   docker compose --profile bot up -d
+  # Set TELEGRAM_BOT_TOKEN=... in .env
+  bot:
+    build: .
+    command: python -m app.bot
+    profiles: ["bot"]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      CLIPLAB_API_URL: http://clipper:8000
+    depends_on:
+      - clipper
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+
 volumes:
   ollama:
