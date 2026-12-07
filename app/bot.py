@@ -8,9 +8,12 @@ Provides long-polling Telegram Bot interface for:
 - Ready-to-publish Creator Launchpad packs with SEO titles and hashtags
 - Telegram Mini App (TMA) launcher
 - Admin growth dashboard (/stats, /broadcast, /give)
+- Non-blocking multi-threaded background task processing
+- Permanent persistent keyboard and commands menu
 """
 from __future__ import annotations
 
+import concurrent.futures
 import html
 import json
 import os
@@ -165,38 +168,49 @@ class TelegramBot:
 
         db_file = (data_dir or Path(os.getenv("DATA_DIR", "./data"))) / "bot_users.db"
         self.users = UserStore(db_file)
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+
+    def get_main_keyboard(self) -> dict[str, Any]:
+        """Persistent bottom reply keyboard with big tappable buttons that never disappear."""
+        rows: list[list[dict[str, Any]]] = []
+        if self.webapp_url and self.webapp_url.startswith("https://"):
+            rows.append([{"text": "🚀 Открыть ClipLab Mini App", "web_app": {"url": self.webapp_url}}])
+        else:
+            rows.append([{"text": "🚀 Открыть ClipLab Mini App"}])
+        rows.append([{"text": "✦ Создать Story Reel"}, {"text": "📚 Библиотека"}])
+        rows.append([{"text": "⭐️ Мой баланс / Оплата"}, {"text": "🎁 Пригласить друга"}])
+        rows.append([{"text": "ℹ Помощь"}])
+        return {
+            "keyboard": rows,
+            "resize_keyboard": True,
+            "is_persistent": True,
+        }
 
     def setup_bot_commands_and_menu(self) -> None:
+        try:
+            self.call_tg("deleteWebhook", data={"drop_pending_updates": False})
+            print("[ClipLab Bot] Webhook очищен, бот готов к приёму обновлений.")
+        except Exception as e:
+            print(f"[Webhook Reset Warning] {e}", file=sys.stderr)
+
         try:
             me = self.call_tg("getMe")
             self.bot_username = me.get("result", {}).get("username", "")
             print(f"[ClipLab Bot] Авторизован в Telegram как @{self.bot_username}")
             commands = [
-                {"command": "start", "description": "🚀 Главное меню и баланс"},
-                {"command": "story", "description": "✦ Создать Story Reel (например: /story выживание в лесу)"},
-                {"command": "balance", "description": "⭐️ Баланс и VIP статус"},
-                {"command": "ref", "description": "🎁 Партнёрская ссылка (+3 бесплатных видео)"},
+                {"command": "start", "description": "🚀 Главное меню и клавиатура"},
+                {"command": "story", "description": "✦ Создать Story Reel (/story тема)"},
+                {"command": "balance", "description": "⭐️ Баланс и пополнение"},
+                {"command": "ref", "description": "🎁 Партнёрская ссылка (+3 видео за друга)"},
                 {"command": "library", "description": "📚 Готовые ролики в библиотеке"},
                 {"command": "app", "description": "📱 Открыть Mini App в Telegram"},
-                {"command": "help", "description": "ℹ Помощь и инструкции"},
+                {"command": "help", "description": "ℹ Инструкции и помощь"},
             ]
             self.call_tg("setMyCommands", data={"commands": json.dumps(commands)})
+            # Ensure the standard bottom-left menu button is always visible
+            self.call_tg("setChatMenuButton", data={"menu_button": json.dumps({"type": "commands"})})
         except Exception as e:
             print(f"[Menu Setup Warning] {e}", file=sys.stderr)
-        if self.webapp_url:
-            try:
-                self.call_tg(
-                    "setChatMenuButton",
-                    data={
-                        "menu_button": json.dumps({
-                            "type": "web_app",
-                            "text": "🚀 ClipLab App",
-                            "web_app": {"url": self.webapp_url},
-                        })
-                    },
-                )
-            except Exception as e:
-                print(f"[MenuButton Setup] {e}", file=sys.stderr)
 
     def call_tg(self, method: str, data: dict[str, Any] | None = None, files: dict[str, Any] | None = None) -> dict[str, Any]:
         url = f"{self.base_url}/{method}"
@@ -213,6 +227,13 @@ class TelegramBot:
             return res.get("result", {}).get("message_id")
         except Exception as error:
             print(f"[TG Error] sendMessage failed: {error}", file=sys.stderr)
+            if reply_markup:
+                try:
+                    data.pop("reply_markup", None)
+                    res = self.call_tg("sendMessage", data=data)
+                    return res.get("result", {}).get("message_id")
+                except Exception as retry_err:
+                    print(f"[TG Error] sendMessage retry without markup failed: {retry_err}", file=sys.stderr)
             return None
 
     def edit_message(self, chat_id: int | str, message_id: int, text: str) -> None:
@@ -267,6 +288,7 @@ class TelegramBot:
             self.send_message(
                 chat_id,
                 f"ℹ️ Для оплаты через Telegram Stars свяжитесь с администратором.\n(Ошибка Stars API: {error})",
+                reply_markup=self.get_main_keyboard(),
             )
 
     def handle_start(self, chat_id: int, username: str = "", first_name: str = "", start_param: str = "") -> None:
@@ -280,6 +302,7 @@ class TelegramBot:
                     ref_id,
                     f"🎉 <b>По вашей ссылке пришёл новый автор!</b>\n"
                     f"Вам начислено: <b>+3 бонусные генерации</b> роликов!",
+                    reply_markup=self.get_main_keyboard(),
                 )
             except Exception:
                 pass
@@ -292,20 +315,10 @@ class TelegramBot:
             "• <b>Mini App:</b> откройте веб-приложение прямо внутри Telegram для точной подрезки и предпросмотра!\n\n"
             "💰 <b>Зарабатывайте на контенте:</b> получайте готовые вирусные клипы с SEO-тегами для быстрого набора просмотров и монетизации."
         )
-        keyboard = []
-        if self.webapp_url:
-            keyboard.append([{"text": "🚀 Открыть приложение ClipLab", "web_app": {"url": self.webapp_url}}])
-        keyboard.append([{"text": "✦ Создать Story Reel"}, {"text": "📚 Библиотека"}])
-        keyboard.append([{"text": "⭐️ Мой баланс / Оплата"}, {"text": "🎁 Пригласить друга"}])
-        keyboard.append([{"text": "ℹ Помощь"}])
-        markup = {
-            "keyboard": keyboard,
-            "resize_keyboard": True,
-        }
-        self.send_message(chat_id, welcome, reply_markup=markup)
+        self.send_message(chat_id, welcome, reply_markup=self.get_main_keyboard())
 
     def handle_app(self, chat_id: int) -> None:
-        if self.webapp_url:
+        if self.webapp_url and self.webapp_url.startswith("https://"):
             markup = {
                 "inline_keyboard": [
                     [{"text": "🚀 Запустить ClipLab Mini App", "web_app": {"url": self.webapp_url}}]
@@ -324,6 +337,7 @@ class TelegramBot:
                 "Чтобы привязать Mini App к боту, укажите ссылку на ваш сервер:\n"
                 "• Через переменную окружения: <code>WEBAPP_URL=https://ваш-домен</code> в <code>.env</code>\n"
                 "• Или отправьте команду: <code>/setapp https://ваш-домен</code>",
+                reply_markup=self.get_main_keyboard(),
             )
 
     def handle_ref(self, chat_id: int) -> None:
@@ -342,111 +356,111 @@ class TelegramBot:
             f"<code>{ref_link}</code>\n\n"
             "<i>(Нажмите на ссылку, чтобы скопировать её в буфер обмена)</i>"
         )
-        self.send_message(chat_id, text)
+        self.send_message(chat_id, text, reply_markup=self.get_main_keyboard())
 
     def handle_balance(self, chat_id: int) -> None:
         bal = self.users.get_balance(chat_id)
         user = self.users.get(chat_id)
         ref_count = user.get("referral_count", 0) if user else 0
-        is_prem = bool(user and user.get("is_premium"))
+        status_text = "👑 VIP БЕЗЛИМИТ" if bal > 900000 else f"⭐️ <b>{bal}</b> генераций"
 
+        bot_uname = self.bot_username or "bot"
+        ref_link = f"https://t.me/{bot_uname}?start=ref_{chat_id}"
+
+        msg = (
+            f"👤 <b>ВАШ АККАУНТ И БАЛАНС:</b>\n\n"
+            f"• Статус: <b>{status_text}</b>\n"
+            f"• Приглашено друзей: <b>{ref_count}</b>\n\n"
+        )
         if self.free_mode:
-            text = (
-                "✨ <b>Режим: Полный бесплатный безлимит!</b>\n\n"
-                "Все функции ClipLab Online работают абсолютно бесплатно:\n"
-                "• Неограниченная нарезка YouTube и Twitch\n"
-                "• Неограниченная генерация Story Reels с озвучкой и анимацией\n"
-                "• Скачивание MP4 и субтитров без водяных знаков.\n\n"
-                f"👥 Приглашено друзей: <b>{ref_count}</b> чел.\n\n"
-                "⭐️ <i>Если вы хотите поддержать проект или получить VIP статус со значком 👑:</i>"
+            msg += (
+                "🎁 <i>Включён бесплатный безлимит для всех пользователей сервера!</i>\n"
+                "Создавайте клипы и Story Reels без ограничений."
             )
         else:
-            status_str = "👑 <b>VIP Безлимит</b>" if is_prem else f"<b>{bal}</b> генераций"
-            text = (
-                f"👤 <b>Ваш профиль и баланс</b>\n\n"
-                f"• Статус: {status_str}\n"
-                f"• Приглашено друзей: <b>{ref_count}</b> чел.\n\n"
-                f"<i>Пополните баланс через Telegram Stars или приглашайте друзей бесплатно:</i>"
+            msg += (
+                "<b>Как получить больше генераций:</b>\n"
+                "1. 🎁 <b>Бесплатно:</b> пригласите друга по вашей ссылке (+3 видео за каждого):\n"
+                f"   <code>{ref_link}</code>\n"
+                "2. ⭐️ <b>Через Telegram Stars:</b> выберите пакет ниже для мгновенной оплаты."
             )
 
         markup = {
             "inline_keyboard": [
-                [
-                    {"text": "⭐️ 10 видео (50 Stars)", "callback_data": "buy_10"},
-                    {"text": "⭐️ 30 видео (120 Stars)", "callback_data": "buy_30"},
-                ],
-                [
-                    {"text": "👑 VIP Безлимит (350 Stars)", "callback_data": "buy_vip"},
-                ],
-                [
-                    {"text": "🎁 Партнёрская ссылка (+3 видео)", "callback_data": "get_ref"},
-                ],
+                [{"text": "⭐️ 10 клипов (50 Stars)", "callback_data": "buy_10"}],
+                [{"text": "🔥 30 клипов (120 Stars)", "callback_data": "buy_30"}],
+                [{"text": "👑 VIP Безлимит на месяц (350 Stars)", "callback_data": "buy_vip"}],
+                [{"text": "🎁 Получить реферальную ссылку", "callback_data": "get_ref"}],
             ]
         }
-        self.send_message(chat_id, text, reply_markup=markup)
+        self.send_message(chat_id, msg, reply_markup=markup)
 
     def handle_stats(self, chat_id: int) -> None:
         if self.admin_id and chat_id != self.admin_id:
-            self.send_message(chat_id, "⛔ Команда доступна только администратору.")
+            self.send_message(chat_id, "⛔ Доступ к статистике только для администратора.", reply_markup=self.get_main_keyboard())
             return
-        st = self.users.get_stats()
+        stats = self.users.get_stats()
         text = (
-            "📊 <b>СТАТИСТИКА БОТА И МОНЕТИЗАЦИИ:</b>\n\n"
-            f"👥 Всего пользователей: <b>{st['total_users']}</b>\n"
-            f"👑 VIP подписчиков: <b>{st['premium_users']}</b>\n"
-            f"⭐️ Суммарный баланс: <b>{st['total_balance']}</b> генераций\n"
-            f"⚡️ Режим работы: <b>{'Бесплатный (Free)' if self.free_mode else 'Коммерческий (Pay)'}</b>\n\n"
-            "<i>Чтобы разослать сообщение всем пользователям:</i>\n"
-            "<code>/broadcast Ваш текст</code>\n\n"
-            "<i>Чтобы выдать генерации пользователю:</i>\n"
-            "<code>/give ID_ПОЛЬЗОВАТЕЛЯ КОЛИЧЕСТВО</code>"
+            "📊 <b>СТАТИСТИКА CLIPLAB ONLINE:</b>\n\n"
+            f"👥 Всего пользователей: <b>{stats['total_users']}</b>\n"
+            f"👑 VIP подписчиков: <b>{stats['premium_users']}</b>\n"
+            f"⭐️ Суммарный баланс генераций: <b>{stats['total_balance']}</b>\n"
+            f"🚀 Режим сервера: <b>{'FREE БЕЗЛИМИТ' if self.free_mode else 'МОНЕТИЗАЦИЯ STARS'}</b>"
         )
-        self.send_message(chat_id, text)
+        self.send_message(chat_id, text, reply_markup=self.get_main_keyboard())
 
     def handle_broadcast(self, chat_id: int, message_text: str) -> None:
         if self.admin_id and chat_id != self.admin_id:
-            self.send_message(chat_id, "⛔ Команда доступна только администратору.")
+            self.send_message(chat_id, "⛔ Доступно только администратору.", reply_markup=self.get_main_keyboard())
             return
         if not message_text:
-            self.send_message(chat_id, "⚠️ Укажите текст рассылки: <code>/broadcast Внимание! Обновление...</code>")
+            self.send_message(chat_id, "⚠️ Напишите текст рассылки: <code>/broadcast текст</code>", reply_markup=self.get_main_keyboard())
             return
         user_ids = self.users.get_all_user_ids()
-        success = 0
+        sent_count = 0
         for uid in user_ids:
             try:
-                if self.send_message(uid, message_text):
-                    success += 1
+                self.send_message(uid, f"📢 <b>НОВОСТИ CLIPLAB:</b>\n\n{message_text}", reply_markup=self.get_main_keyboard())
+                sent_count += 1
                 time.sleep(0.05)
             except Exception:
                 pass
-        self.send_message(chat_id, f"📢 <b>Рассылка завершена!</b>\nУспешно отправлено: <b>{success} / {len(user_ids)}</b> пользователям.")
+        self.send_message(chat_id, f"✅ Рассылка отправлена {sent_count}/{len(user_ids)} авторам.", reply_markup=self.get_main_keyboard())
 
-    def handle_give(self, chat_id: int, args_str: str) -> None:
+    def handle_give(self, chat_id: int, args: str) -> None:
         if self.admin_id and chat_id != self.admin_id:
-            self.send_message(chat_id, "⛔ Команда доступна только администратору.")
+            self.send_message(chat_id, "⛔ Доступно только администратору.", reply_markup=self.get_main_keyboard())
             return
-        parts = args_str.split()
-        if len(parts) < 2 or not parts[0].isdigit() or not parts[1].isdigit():
-            self.send_message(chat_id, "⚠️ Формат: <code>/give USER_ID КОЛИЧЕСТВО</code>\nПример: <code>/give 123456789 20</code>")
+        parts = args.split()
+        if len(parts) < 2 or not parts[0].isdigit() or not parts[1].lstrip("-").isdigit():
+            self.send_message(chat_id, "⚠️ Формат: <code>/give USER_ID КОЛИЧЕСТВО</code>\nПример: <code>/give 123456789 20</code>", reply_markup=self.get_main_keyboard())
             return
         target_uid = int(parts[0])
         amount = int(parts[1])
         new_bal = self.users.add_balance(target_uid, amount)
-        self.send_message(chat_id, f"✅ Пользователю <code>{target_uid}</code> начислено +{amount} генераций. Новый баланс: {new_bal}.")
+        self.send_message(chat_id, f"✅ Пользователю <code>{target_uid}</code> начислено +{amount} генераций. Новый баланс: {new_bal}.", reply_markup=self.get_main_keyboard())
         try:
-            self.send_message(target_uid, f"🎁 <b>Вам начислен подарок от администратора:</b> +{amount} генераций!\nВаш новый баланс: <b>{new_bal}</b>.")
+            self.send_message(target_uid, f"🎁 <b>Вам начислен подарок от администратора:</b> +{amount} генераций!\nВаш новый баланс: <b>{new_bal}</b>.", reply_markup=self.get_main_keyboard())
         except Exception:
             pass
 
     def handle_youtube_link(self, chat_id: int, url: str) -> None:
+        self.executor.submit(self._async_youtube_task, chat_id, url)
+
+    def _async_youtube_task(self, chat_id: int, url: str) -> None:
         if not self.users.consume(chat_id, self.admin_id, free_mode=self.free_mode):
             self.send_message(
                 chat_id,
                 "⭐️ <b>Генерация временно недоступна.</b> Пополните баланс через /balance или пригласите друга через /ref.",
+                reply_markup=self.get_main_keyboard(),
             )
             return
 
-        status_msg_id = self.send_message(chat_id, "⏳ <b>Задача принята в очередь!</b> Скачиваю видео и расшифровываю через Whisper…")
+        status_msg_id = self.send_message(
+            chat_id,
+            "⏳ <b>Задача принята в очередь!</b> Скачиваю видео и расшифровываю через Whisper…",
+            reply_markup=self.get_main_keyboard(),
+        )
         try:
             resp = self.session.post(
                 f"{self.api_url}/api/jobs",
@@ -463,13 +477,13 @@ class TelegramBot:
             )
             if not resp.ok:
                 err = resp.json().get("detail", "Ошибка запуска задачи")
-                self.send_message(chat_id, f"❌ <b>Не удалось обработать:</b> {err}")
+                self.send_message(chat_id, f"❌ <b>Не удалось обработать:</b> {err}", reply_markup=self.get_main_keyboard())
                 self.users.add_balance(chat_id, 1)  # Refund
                 return
             job = resp.json()
             job_id = job["id"]
         except Exception as error:
-            self.send_message(chat_id, f"❌ Ошибка соединения с сервером ClipLab: {error}")
+            self.send_message(chat_id, f"❌ Ошибка соединения с сервером ClipLab: {error}", reply_markup=self.get_main_keyboard())
             self.users.add_balance(chat_id, 1)
             return
 
@@ -526,32 +540,44 @@ class TelegramBot:
                         "2. Добавьте в закреплённый комментарий партнёрскую ссылку или ссылку на Telegram-канал.\n"
                         "3. Регулярность: 2–3 клипа в день дают максимальный органический охват!"
                     )
-                    self.send_message(chat_id, lp)
+                    self.send_message(chat_id, lp, reply_markup=self.get_main_keyboard())
                     return
                 elif status == "failed":
                     err = j_data.get("error", "Ошибка обработки")
-                    self.send_message(chat_id, f"❌ <b>Ошибка рендера:</b> {err}")
+                    self.send_message(chat_id, f"❌ <b>Ошибка рендера:</b> {err}", reply_markup=self.get_main_keyboard())
                     self.users.add_balance(chat_id, 1)  # Refund
                     return
             except Exception as poll_err:
                 print(f"[Poll Error] {poll_err}", file=sys.stderr)
 
-        self.send_message(chat_id, "⌛ Время ожидания задачи истекло.")
+        self.send_message(chat_id, "⌛ Время ожидания задачи истекло.", reply_markup=self.get_main_keyboard())
         self.users.add_balance(chat_id, 1)
 
     def handle_story_request(self, chat_id: int, topic: str) -> None:
+        self.executor.submit(self._async_story_task, chat_id, topic)
+
+    def _async_story_task(self, chat_id: int, topic: str) -> None:
         if len(topic) < 6:
-            self.send_message(chat_id, "ℹ <b>Укажите тему подробнее</b> (минимум 6 символов).\nПример: <code>/story выживание в тайге один против волков</code>")
+            self.send_message(
+                chat_id,
+                "ℹ <b>Укажите тему подробнее</b> (минимум 6 символов).\nПример: <code>/story выживание в тайге один против волков</code>",
+                reply_markup=self.get_main_keyboard(),
+            )
             return
 
         if not self.users.consume(chat_id, self.admin_id, free_mode=self.free_mode):
             self.send_message(
                 chat_id,
                 "⭐️ <b>Генерация временно недоступна.</b> Пополните баланс через /balance или пригласите друга через /ref.",
+                reply_markup=self.get_main_keyboard(),
             )
             return
 
-        status_msg_id = self.send_message(chat_id, "✦ <b>Создаю Story Reel:</b> нейросеть пишет сценарий, синтезирует озвучку и собирает видеоряд…")
+        status_msg_id = self.send_message(
+            chat_id,
+            "✦ <b>Создаю Story Reel:</b> нейросеть пишет сценарий, синтезирует озвучку и собирает видеоряд…",
+            reply_markup=self.get_main_keyboard(),
+        )
         try:
             resp = self.session.post(
                 f"{self.api_url}/api/stories",
@@ -570,13 +596,13 @@ class TelegramBot:
             )
             if not resp.ok:
                 err = resp.json().get("detail", "Ошибка запуска Story")
-                self.send_message(chat_id, f"❌ <b>Не удалось запустить:</b> {err}")
+                self.send_message(chat_id, f"❌ <b>Не удалось запустить:</b> {err}", reply_markup=self.get_main_keyboard())
                 self.users.add_balance(chat_id, 1)
                 return
             story_job = resp.json()
             job_id = story_job["id"]
         except Exception as error:
-            self.send_message(chat_id, f"❌ Ошибка соединения: {error}")
+            self.send_message(chat_id, f"❌ Ошибка соединения: {error}", reply_markup=self.get_main_keyboard())
             self.users.add_balance(chat_id, 1)
             return
 
@@ -618,40 +644,40 @@ class TelegramBot:
                                 f"🏷 <b>Вирусные хештеги:</b>\n<code>{esc(tags)}</code>\n\n"
                                 f"💰 <i>Совет для заработка: ролики с высоким удержанием (Story Reels) идеально монетизируются через партнерки, донаты и продажу рекламы в описании!</i>"
                             )
-                            self.send_message(chat_id, launchpad)
+                            self.send_message(chat_id, launchpad, reply_markup=self.get_main_keyboard())
                         finally:
                             v_file.unlink(missing_ok=True)
                     return
                 elif status == "failed":
                     err = j_data.get("error", "Ошибка создания истории")
-                    self.send_message(chat_id, f"❌ <b>Ошибка:</b> {err}")
+                    self.send_message(chat_id, f"❌ <b>Ошибка:</b> {err}", reply_markup=self.get_main_keyboard())
                     self.users.add_balance(chat_id, 1)
                     return
             except Exception as poll_err:
                 print(f"[Story Poll Error] {poll_err}", file=sys.stderr)
 
-        self.send_message(chat_id, "⌛ Время ожидания задачи истекло.")
+        self.send_message(chat_id, "⌛ Время ожидания задачи истекло.", reply_markup=self.get_main_keyboard())
         self.users.add_balance(chat_id, 1)
 
     def handle_library(self, chat_id: int) -> None:
         try:
             resp = self.session.get(f"{self.api_url}/api/library", timeout=10)
             if not resp.ok:
-                self.send_message(chat_id, "Не удалось загрузить библиотеку.")
+                self.send_message(chat_id, "Не удалось загрузить библиотеку.", reply_markup=self.get_main_keyboard())
                 return
             data = resp.json()
             items = data.get("items", [])[:8]
             if not items:
-                self.send_message(chat_id, "📚 <b>Библиотека пуста.</b> Создайте клипы или Story Reel!")
+                self.send_message(chat_id, "📚 <b>Библиотека пуста.</b> Создайте клипы или Story Reel!", reply_markup=self.get_main_keyboard())
                 return
             lines = [f"📚 <b>Готовые ролики ({data.get('total_count', 0)} всего, {data.get('total_mb', 0)} МБ):</b>\n"]
             for idx, item in enumerate(items, start=1):
                 kind_mark = "✦ Story" if item["kind"] == "story" else "✂ Клип" if item["kind"] == "clip" else "▦ План"
                 dur = f"{round(item.get('duration', 0))}с" if item.get("duration") else ""
                 lines.append(f"{idx}. <b>{kind_mark}</b>: {esc(item.get('title', 'Без названия'))} {dur}")
-            self.send_message(chat_id, "\n".join(lines))
+            self.send_message(chat_id, "\n".join(lines), reply_markup=self.get_main_keyboard())
         except Exception as error:
-            self.send_message(chat_id, f"❌ Ошибка библиотеки: {error}")
+            self.send_message(chat_id, f"❌ Ошибка библиотеки: {error}", reply_markup=self.get_main_keyboard())
 
     def process_message(self, message: dict[str, Any]) -> None:
         chat = message.get("chat", {})
@@ -659,7 +685,7 @@ class TelegramBot:
         user_info = message.get("from", {})
         username = user_info.get("username", "")
         first_name = user_info.get("first_name", "")
-        text = (message.get("text") or "").strip()
+        text = (message.get("text") or message.get("caption") or "").strip()
 
         if not chat_id:
             return
@@ -673,6 +699,7 @@ class TelegramBot:
                     chat_id,
                     "👑 <b>Поздравляем! Вам активирован VIP БЕЗЛИМИТ!</b>\n"
                     "Теперь вы можете создавать неограниченное количество клипов и Story Reels на максимальной скорости!",
+                    reply_markup=self.get_main_keyboard(),
                 )
             else:
                 add_count = 10 if payload == "pack_10" else 30
@@ -682,6 +709,7 @@ class TelegramBot:
                     f"🎉 <b>Оплата через Telegram Stars прошла успешно!</b>\n"
                     f"Вам начислено: <b>+{add_count} генераций</b>.\n"
                     f"Текущий баланс: <b>{new_bal}</b> роликов. Приятного использования!",
+                    reply_markup=self.get_main_keyboard(),
                 )
             return
 
@@ -689,52 +717,70 @@ class TelegramBot:
             return
 
         parts = text.split()
-        cmd = parts[0].lower() if parts else ""
+        raw_cmd = parts[0].lower() if parts else ""
+        cmd = raw_cmd.split("@")[0]
         start_param = parts[1] if len(parts) > 1 else ""
 
+        # Check command and button text
         if cmd == "/start":
             self.handle_start(chat_id, username, first_name, start_param)
-        elif cmd in ("/help",) or text == "ℹ Помощь":
+        elif cmd in ("/help", "/info") or any(k in text.lower() for k in ("помощь", "help", "инструкция")):
             self.handle_start(chat_id, username, first_name)
-        elif cmd in ("/app",) or text == "🚀 Открыть приложение ClipLab":
+        elif cmd in ("/app", "/webapp") or "приложение" in text.lower() or "mini app" in text.lower():
             self.handle_app(chat_id)
-        elif cmd in ("/ref", "/invite") or text == "🎁 Пригласить друга":
+        elif cmd in ("/ref", "/invite", "/partner") or any(k in text.lower() for k in ("пригласить", "реферал", "партнёр")):
             self.handle_ref(chat_id)
-        elif cmd in ("/balance", "/profile") or text == "⭐️ Мой баланс / Оплата":
+        elif cmd in ("/balance", "/profile", "/pay", "/buy") or any(k in text.lower() for k in ("баланс", "оплата", "купить")):
             self.handle_balance(chat_id)
+        elif cmd in ("/library", "/myclips", "/videos") or any(k in text.lower() for k in ("библиотек", "мои клипы")):
+            self.handle_library(chat_id)
         elif cmd == "/stats":
             self.handle_stats(chat_id)
         elif cmd == "/broadcast":
-            self.handle_broadcast(chat_id, text[len("/broadcast"):].strip())
+            self.handle_broadcast(chat_id, text[len(parts[0]):].strip())
         elif cmd == "/give":
-            self.handle_give(chat_id, text[len("/give"):].strip())
+            self.handle_give(chat_id, text[len(parts[0]):].strip())
         elif cmd == "/buy10":
             self.send_invoice_stars(chat_id, "pack_10")
         elif cmd == "/buy30":
             self.send_invoice_stars(chat_id, "pack_30")
         elif cmd == "/buyvip":
             self.send_invoice_stars(chat_id, "pack_vip")
-        elif cmd in ("/library",) or text == "📚 Библиотека":
-            self.handle_library(chat_id)
         elif text.startswith("http://") or text.startswith("https://"):
             self.handle_youtube_link(chat_id, text)
-        elif text.startswith("/story"):
+        elif cmd == "/story" or text.startswith("/story"):
             topic = text[len("/story"):].strip()
             self.handle_story_request(chat_id, topic)
-        elif text == "✦ Создать Story Reel":
-            self.send_message(chat_id, "💡 <b>Напишите тему для Story Reel:</b>\nНапример: <code>/story вымышленная история о странной находке в лесу</code>")
+        elif "story reel" in text.lower() or "создать story" in text.lower():
+            self.send_message(
+                chat_id,
+                "💡 <b>Как создать Story Reel:</b>\n"
+                "Отправьте команду <code>/story</code> и тему для ролика.\n\n"
+                "<i>Например:</i>\n"
+                "<code>/story выживание в глухой тайге один против волков</code>",
+                reply_markup=self.get_main_keyboard(),
+            )
         elif text.startswith("/setapp"):
             new_url = text[len("/setapp"):].strip()
             if self.admin_id and chat_id != self.admin_id:
-                self.send_message(chat_id, "⛔ Только администратор может менять URL приложения.")
+                self.send_message(chat_id, "⛔ Только администратор может менять URL приложения.", reply_markup=self.get_main_keyboard())
             elif not new_url.startswith("https://"):
-                self.send_message(chat_id, "⚠️ Telegram Mini App требует защищённую ссылку HTTPS (например: <code>/setapp https://my-app.github.dev</code>).")
+                self.send_message(chat_id, "⚠️ Telegram Mini App требует защищённую ссылку HTTPS (например: <code>/setapp https://my-app.github.dev</code>).", reply_markup=self.get_main_keyboard())
             else:
                 self.webapp_url = new_url
                 self.setup_bot_commands_and_menu()
-                self.send_message(chat_id, f"✅ Ссылка на Mini App успешно установлена: <code>{esc(new_url)}</code>\nКнопка меню обновлена!")
+                self.send_message(chat_id, f"✅ Ссылка на Mini App успешно установлена: <code>{esc(new_url)}</code>\nКнопка меню обновлена!", reply_markup=self.get_main_keyboard())
         else:
-            self.handle_story_request(chat_id, text)
+            # Fallback help message with persistent keyboard
+            self.send_message(
+                chat_id,
+                "🤖 <b>Чем я могу помочь?</b>\n\n"
+                "• <b>Нарезать видео:</b> отправьте ссылку на YouTube или Twitch.\n"
+                "• <b>Создать Story Reel:</b> отправьте <code>/story тема ролика</code>\n"
+                "• <b>Баланс и VIP:</b> нажмите <code>⭐️ Мой баланс / Оплата</code>\n\n"
+                "<i>Используйте кнопки внизу экрана 👇</i>",
+                reply_markup=self.get_main_keyboard(),
+            )
 
     def process_callback(self, callback: dict[str, Any]) -> None:
         data = callback.get("data", "")
@@ -754,9 +800,22 @@ class TelegramBot:
             self.send_invoice_stars(chat_id, "pack_vip")
         elif data == "get_ref":
             self.handle_ref(chat_id)
+        elif data == "cmd_story":
+            self.send_message(
+                chat_id,
+                "💡 <b>Напишите тему для Story Reel:</b>\n"
+                "Например: <code>/story выживание в глухой тайге один против волков</code>",
+                reply_markup=self.get_main_keyboard(),
+            )
+        elif data == "cmd_balance":
+            self.handle_balance(chat_id)
+        elif data == "cmd_library":
+            self.handle_library(chat_id)
+        elif data == "cmd_help":
+            self.handle_start(chat_id)
 
     def run_polling(self) -> None:
-        print("[ClipLab Online Bot] Запущен в режиме Long Polling (24/7). Ожидаю запросы от пользователей...")
+        print("[ClipLab Online Bot] Запущен в режиме Long Polling (24/7). Ожидаю запросы от пользователей...", flush=True)
         self.setup_bot_commands_and_menu()
         while True:
             try:
@@ -764,12 +823,18 @@ class TelegramBot:
                 updates = resp.get("result", [])
                 for update in updates:
                     self.offset = update["update_id"] + 1
-                    if "message" in update:
-                        self.process_message(update["message"])
-                    elif "callback_query" in update:
-                        self.process_callback(update["callback_query"])
+                    try:
+                        if "message" in update:
+                            self.process_message(update["message"])
+                        elif "callback_query" in update:
+                            self.process_callback(update["callback_query"])
+                    except Exception as msg_err:
+                        print(f"[Message Processing Error] {msg_err}", file=sys.stderr)
             except requests.exceptions.Timeout:
                 continue
+            except requests.exceptions.HTTPError as http_err:
+                print(f"[Polling HTTP Error] {http_err}", file=sys.stderr)
+                time.sleep(3.0)
             except Exception as e:
                 print(f"[Polling Error] {e}", file=sys.stderr)
                 time.sleep(2.0)
@@ -778,13 +843,17 @@ class TelegramBot:
 def main() -> None:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
-        print("[ClipLab Bot] ОШИБКА: TELEGRAM_BOT_TOKEN не задан в .env файле!", file=sys.stderr)
-        sys.exit(1)
+        print("[ClipLab Bot] Ожидание TELEGRAM_BOT_TOKEN в .env файле... (укажите токен и перезапустите)", flush=True)
+        while True:
+            time.sleep(30)
+            token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+            if token:
+                break
 
     api_url = (os.getenv("CLIPLAB_API_URL") or os.getenv("API_URL") or "http://clipper:8000").strip()
     data_dir = Path(os.getenv("DATA_DIR", "./data"))
 
-    print(f"[ClipLab Bot] Запуск бота с API сервером: {api_url}")
+    print(f"[ClipLab Bot] Запуск бота с API сервером: {api_url}", flush=True)
     bot = TelegramBot(token=token, api_url=api_url, data_dir=data_dir)
     bot.run_polling()
 

@@ -62,7 +62,7 @@ mkdir -p "$BROLL_DIR"
 
 # 6. Запуск контейнеров с пересборкой
 echo "Собираю и запускаю ClipLab Web UI и Telegram Bot 24/7..."
-docker compose --profile bot up -d --build
+docker compose up -d --build
 
 # 7. Обновление yt-dlp и установка NodeJS внутри контейнера clipper (решает проблему n-challenge на YouTube)
 echo "Обновляю yt-dlp и проверяю NodeJS в контейнере clipper..."
@@ -73,13 +73,13 @@ docker compose exec -T -u root clipper which node >/dev/null 2>&1 || {
     docker compose exec -T -u root clipper apt-get install -y --no-install-recommends nodejs >/dev/null 2>&1 || true
 }
 
-# 8. Настройка меню Telegram бота для мгновенного запуска Mini App
+# 8. Восстановление интерактивного меню команд Telegram бота
 BOT_TOKEN=$(grep "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- | tr -d ' \r\n' || true)
-if [ -n "$APP_URL" ] && [ -n "$BOT_TOKEN" ]; then
-    echo "📱 Привязываю Mini App к кнопке меню Telegram бота..."
+if [ -n "$BOT_TOKEN" ]; then
+    echo "📱 Восстанавливаю меню команд и кнопок Telegram бота..."
     curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/setChatMenuButton" \
         -H "Content-Type: application/json" \
-        -d "{\"menu_button\":{\"type\":\"web_app\",\"text\":\"🚀 ClipLab App\",\"web_app\":{\"url\":\"${APP_URL}\"}}}" > /dev/null 2>&1 || true
+        -d "{\"menu_button\":{\"type\":\"commands\"}}" > /dev/null 2>&1 || true
 fi
 
 echo ""

@@ -98,3 +98,43 @@ def test_telegram_bot_message_routing(monkeypatch, tmp_path: Path):
         "successful_payment": {"invoice_payload": "pack_vip", "total_amount": 350},
     })
     assert any("VIP БЕЗЛИМИТ" in (call[1] or {}).get("text", "") for call in sent)
+
+def test_telegram_bot_persistent_keyboard_and_commands(monkeypatch, tmp_path: Path):
+    bot = TelegramBot("fake_token:123456", "http://fake-api:8000", data_dir=tmp_path)
+    sent = []
+
+    def fake_call_tg(method, data=None, files=None):
+        sent.append((method, data))
+        if method == "getMe":
+            return {"result": {"username": "test_cliplab_bot"}}
+        return {"result": {"message_id": 999}}
+
+    monkeypatch.setattr(bot, "call_tg", fake_call_tg)
+
+    # Test setup_bot_commands_and_menu
+    bot.setup_bot_commands_and_menu()
+    methods = [call[0] for call in sent]
+    assert "deleteWebhook" in methods
+    assert "setMyCommands" in methods
+    assert "setChatMenuButton" in methods
+
+    # Verify keyboard is persistent
+    kb = bot.get_main_keyboard()
+    assert kb["is_persistent"] is True
+    assert kb["resize_keyboard"] is True
+    assert any("Создать Story Reel" in btn["text"] for row in kb["keyboard"] for btn in row)
+
+    # Test @botname command stripping
+    sent.clear()
+    bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "/start@test_cliplab_bot"})
+    assert any("ClipLab Online AI" in (call[1] or {}).get("text", "") for call in sent)
+
+    # Test clicking the "✦ Создать Story Reel" button
+    sent.clear()
+    bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "✦ Создать Story Reel"})
+    assert any("/story" in (call[1] or {}).get("text", "") for call in sent)
+
+    # Test conversational fallback
+    sent.clear()
+    bot.process_message({"chat": {"id": 123}, "from": {"username": "ivan"}, "text": "Привет! Бот, ты тут?"})
+    assert any("Чем я могу помочь?" in (call[1] or {}).get("text", "") for call in sent)

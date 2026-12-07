@@ -54,13 +54,10 @@ services:
       - ollama:/root/.ollama
     restart: unless-stopped
 
-  # Optional Telegram Bot companion. Start it with:
-  #   docker compose --profile bot up -d
-  # Set TELEGRAM_BOT_TOKEN=... in .env
+  # Telegram Bot companion.
   bot:
     build: .
     command: python -m app.bot
-    profiles: ["bot"]
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       ADMIN_TELEGRAM_ID: ${ADMIN_TELEGRAM_ID:-}
