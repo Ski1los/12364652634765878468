@@ -64,9 +64,14 @@ mkdir -p "$BROLL_DIR"
 echo "Собираю и запускаю ClipLab Web UI и Telegram Bot 24/7..."
 docker compose --profile bot up -d --build
 
-# 7. Обновление yt-dlp внутри контейнера до актуальной версии (защита от изменений API YouTube)
-echo "Обновляю yt-dlp в контейнере до свежего релиза..."
+# 7. Обновление yt-dlp и установка NodeJS внутри контейнера (решает проблему n-challenge на YouTube)
+echo "Обновляю yt-dlp и проверяю NodeJS в контейнере..."
 docker compose exec -T app pip install --no-cache-dir -U yt-dlp 2>/dev/null || true
+docker compose exec -T -u root app which node >/dev/null 2>&1 || {
+    echo "Устанавливаю NodeJS в контейнер для расшифровки YouTube сигнатур..."
+    docker compose exec -T -u root app apt-get update >/dev/null 2>&1 || true
+    docker compose exec -T -u root app apt-get install -y --no-install-recommends nodejs >/dev/null 2>&1 || true
+}
 
 # 8. Настройка меню Telegram бота для мгновенного запуска Mini App
 BOT_TOKEN=$(grep "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- | tr -d ' \r\n' || true)

@@ -179,7 +179,7 @@ def download_source(url: str, source_dir: Path, settings: Settings, log: Log) ->
         "--no-playlist", "--no-progress", "--restrict-filenames",
         "--retries", "3", "--extractor-retries", "3", "--socket-timeout", "30",
         "--merge-output-format", "mp4", "--remux-video", "mp4",
-        "-f", "bv*+ba/b", "-o", template,
+        "-f", "bv*+ba/b/best", "-o", template,
     ]
     if settings.ytdlp_impersonate:
         base_command.extend(["--impersonate", settings.ytdlp_impersonate])
@@ -208,26 +208,31 @@ def download_source(url: str, source_dir: Path, settings: Settings, log: Log) ->
                 log(f"Автоматически обнаружен файл cookies: {cookie_path.name}")
                 break
 
+    # Client strategies with and without cookies:
+    # 1. With cookies: iOS and Web clients work with cookies.
+    # 2. Without cookies: Android and Smart TV clients work without challenge.
+    client_strategies: list[tuple[list[str], bool]] = []
     if cookie_path:
-        base_command.extend(["--cookies", str(cookie_path)])
-
-    # Client strategies against datacenter bot detection and API changes:
-    # 1) Default client with browser impersonation
-    # 2) Smart TV embedded client (often bypasses bot challenge on datacenter IPs)
-    # 3) Android + Web client (mobile API bypass)
-    # 4) iOS + Web client
-    # 5) Mobile Web client
-    client_strategies: list[list[str]] = [
-        [],
-        ["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"],
-        ["--extractor-args", "youtube:player_client=android,web"],
-        ["--extractor-args", "youtube:player_client=ios,web"],
-        ["--extractor-args", "youtube:player_client=mweb,android"],
-    ]
+        client_strategies.extend([
+            (["--extractor-args", "youtube:player_client=ios,web"], True),
+            (["--extractor-args", "youtube:player_client=web"], True),
+            (["--extractor-args", "youtube:player_client=tv_embedded,web"], True),
+            ([], True),
+            (["--extractor-args", "youtube:player_client=android"], False),
+        ])
+    else:
+        client_strategies.extend([
+            (["--extractor-args", "youtube:player_client=ios,web"], False),
+            (["--extractor-args", "youtube:player_client=tv_embedded,web_embedded"], False),
+            (["--extractor-args", "youtube:player_client=android,web"], False),
+            ([], False),
+        ])
 
     last_error: Exception | None = None
-    for attempt_idx, strategy in enumerate(client_strategies):
+    for attempt_idx, (strategy, use_cookies) in enumerate(client_strategies):
         command = list(base_command)
+        if cookie_path and use_cookies:
+            command.extend(["--cookies", str(cookie_path)])
         command.extend(strategy)
         command.append(url)
         try:

@@ -6,11 +6,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     XDG_CACHE_HOME=/data/.cache
 
 # ffmpeg does rendering, ffprobe validates media, DejaVu is used for burned captions.
+# nodejs solves YouTube n-challenge signatures.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     espeak-ng \
     fonts-dejavu-core \
     ca-certificates \
+    nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
