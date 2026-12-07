@@ -208,16 +208,16 @@ def download_source(url: str, source_dir: Path, settings: Settings, log: Log) ->
     if cookie_path:
         base_command.extend(["--cookies", str(cookie_path)])
 
-    # Client strategies against datacenter bot detection:
-    # 1) Android + Web client with webpage/configs skip (bypasses bot challenge on cloud IPs)
-    # 2) Mobile Web + Android client
-    # 3) iOS + Mobile Web
-    # 4) Raw fallback
+    # Client strategies against datacenter bot detection and API changes:
+    # 1) Default client with browser impersonation
+    # 2) Android + Web client (mobile API bypass)
+    # 3) iOS + Web client
+    # 4) Mobile Web client
     client_strategies: list[list[str]] = [
-        ["--extractor-args", "youtube:player_client=android,web;player_skip=webpage,configs"],
-        ["--extractor-args", "youtube:player_client=mweb,android"],
-        ["--extractor-args", "youtube:player_client=ios,mweb"],
         [],
+        ["--extractor-args", "youtube:player_client=android,web"],
+        ["--extractor-args", "youtube:player_client=ios,web"],
+        ["--extractor-args", "youtube:player_client=mweb,android"],
     ]
 
     last_error: Exception | None = None
@@ -242,10 +242,10 @@ def download_source(url: str, source_dir: Path, settings: Settings, log: Log) ->
                     "Источник превышает безопасный лимит этого профиля. Измените MAX_SOURCE_MINUTES "
                     "или MAX_SOURCE_MB в .env, если на диске достаточно места."
                 ) from error
-            if "sign in to confirm" in lowered or "bot" in lowered:
-                if attempt_idx < len(client_strategies) - 1:
-                    log(f"YouTube запросил проверку бота. Переключаю клиент на мобильный профиль ({attempt_idx + 1}/{len(client_strategies)})...")
-                    continue
+            # On extraction/bot errors, proceed to the next fallback strategy
+            if attempt_idx < len(client_strategies) - 1:
+                log(f"Попытка скачивания #{attempt_idx + 1} вернула ошибку ({message[:90]}...). Переключаюсь на резервный профиль...")
+                continue
             raise
 
     if last_error:
@@ -257,7 +257,10 @@ def download_source(url: str, source_dir: Path, settings: Settings, log: Log) ->
                 "в папку data/cookies.txt (через расширение браузера 'Get cookies.txt LOCALLY'), "
                 "либо создавайте авторские видео через Story Studio!"
             ) from last_error
-        raise last_error
+        raise PipelineError(
+            f"Не удалось скачать видео с YouTube ({message}). "
+            f"Обновите yt-dlp или сохраните cookies.txt в папку data/cookies.txt."
+        ) from last_error
 
     files = [path for path in source_dir.iterdir() if path.is_file() and path.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}]
     if not files:

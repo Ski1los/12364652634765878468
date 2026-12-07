@@ -64,7 +64,11 @@ mkdir -p "$BROLL_DIR"
 echo "Собираю и запускаю ClipLab Web UI и Telegram Bot 24/7..."
 docker compose --profile bot up -d --build
 
-# 7. Настройка меню Telegram бота для мгновенного запуска Mini App
+# 7. Обновление yt-dlp внутри контейнера до актуальной версии (защита от изменений API YouTube)
+echo "Обновляю yt-dlp в контейнере до свежего релиза..."
+docker compose exec -T app pip install --no-cache-dir -U yt-dlp 2>/dev/null || true
+
+# 8. Настройка меню Telegram бота для мгновенного запуска Mini App
 BOT_TOKEN=$(grep "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- | tr -d ' \r\n' || true)
 if [ -n "$APP_URL" ] && [ -n "$BOT_TOKEN" ]; then
     echo "📱 Привязываю Mini App к кнопке меню Telegram бота..."
