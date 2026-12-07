@@ -263,6 +263,7 @@ class TelegramBot:
                     "max_seconds": 50,
                     "render_height": 720,
                     "rights_confirmed": True,
+                    "cloud_processing_allowed": True,
                 },
                 timeout=15,
             )
@@ -361,6 +362,7 @@ class TelegramBot:
                     "render_height": 720,
                     "background_music": "lofi",
                     "ai_disclosure_confirmed": True,
+                    "cloud_processing_allowed": True,
                 },
                 timeout=15,
             )
