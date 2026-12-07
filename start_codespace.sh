@@ -10,7 +10,8 @@ if [ ! -f .env ]; then
 fi
 
 # 2. Проверяем наличие и валидность токена Telegram бота
-BOT_TOKEN=$(grep -E "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- | tr -d ' "\r\n'\''')
+RAW_TOKEN=$(grep -E "^TELEGRAM_BOT_TOKEN=" .env 2>/dev/null | cut -d '=' -f2- || true)
+BOT_TOKEN=$(echo "$RAW_TOKEN" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g')
 
 if [ -z "$BOT_TOKEN" ] || [[ "$BOT_TOKEN" == *"123456789:ABC"* ]]; then
     echo ""
@@ -21,7 +22,7 @@ if [ -z "$BOT_TOKEN" ] || [[ "$BOT_TOKEN" == *"123456789:ABC"* ]]; then
     echo "Если вы уже создали бота, вставьте полученный токен."
     echo ""
     read -p "👉 Вставьте токен вашего Telegram бота (или Enter, чтобы пропустить): " user_token
-    user_token=$(echo "$user_token" | tr -d ' "\r\n'\''')
+    user_token=$(echo "$user_token" | sed -E 's|^https?://api\.telegram\.org/bot||g; s|^bot||g; s|/.*||g; s|["'\'' ]||g')
     if [ -n "$user_token" ]; then
         BOT_TOKEN="$user_token"
         if grep -q "^TELEGRAM_BOT_TOKEN=" .env; then
@@ -39,9 +40,13 @@ if [ -n "$BOT_TOKEN" ] && [[ "$BOT_TOKEN" != *"123456789:ABC"* ]]; then
     if echo "$TG_CHECK" | grep -q '"ok":true'; then
         BOT_NAME=$(echo "$TG_CHECK" | grep -o '"username":"[^"]*"' | cut -d '"' -f4)
         echo "✅ Бот успешно авторизован в Telegram: @$BOT_NAME"
+        if [ "$RAW_TOKEN" != "$BOT_TOKEN" ]; then
+            sed -i "s|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=$BOT_TOKEN|" .env
+        fi
     else
-        echo "❌ ОШИБКА: Telegram API отклонил токен! Проверьте токен в .env файле."
+        echo "❌ ОШИБКА TELEGRAM API: Токен отклонен сервером Telegram!"
         echo "   Ответ Telegram: $TG_CHECK"
+        echo "   💡 Откройте @BotFather -> /mybots -> выберите бота -> API Token, скопируйте новый токен и вставьте в .env"
     fi
 else
     echo "⚠️  ВНИМАНИЕ: TELEGRAM_BOT_TOKEN не задан! Бот не сможет отвечать в Telegram."

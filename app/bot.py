@@ -30,6 +30,15 @@ def esc(value: Any) -> str:
     return html.escape(str(value or ""))
 
 
+def clean_token(token: str) -> str:
+    token = (token or "").strip().strip("\"'")
+    if "api.telegram.org" in token:
+        token = token.split("/bot")[-1].split("/")[0]
+    if token.lower().startswith("bot") and ":" in token[3:]:
+        token = token[3:]
+    return token.strip()
+
+
 class UserStore:
     """Lightweight, thread-safe SQLite database for user balances, referrals and premium status."""
 
@@ -151,7 +160,7 @@ class UserStore:
 
 class TelegramBot:
     def __init__(self, token: str, api_url: str = "http://localhost:8000", data_dir: Path | None = None):
-        self.token = token.strip()
+        self.token = clean_token(token)
         self.base_url = f"https://api.telegram.org/bot{self.token}"
         self.api_url = api_url.rstrip("/")
         self.session = requests.Session()
@@ -917,9 +926,10 @@ class TelegramBot:
 
 
 def get_bot_token() -> str:
-    raw = os.getenv("TELEGRAM_BOT_TOKEN", "").strip().strip("'\"")
-    if raw and not raw.startswith("123456789:ABC"):
-        return raw
+    raw = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    cleaned = clean_token(raw)
+    if cleaned and not cleaned.startswith("123456789:ABC"):
+        return cleaned
 
     search_paths = [Path("/data/.env"), Path("/data/env"), Path(".env")]
     for p in search_paths:
@@ -928,9 +938,10 @@ def get_bot_token() -> str:
                 for line in p.read_text(encoding="utf-8").splitlines():
                     line = line.strip()
                     if line.startswith("TELEGRAM_BOT_TOKEN="):
-                        val = line.split("=", 1)[1].strip().strip("'\"")
-                        if val and not val.startswith("123456789:ABC") and not val.startswith("#"):
-                            return val
+                        val = line.split("=", 1)[1]
+                        cleaned_val = clean_token(val)
+                        if cleaned_val and not cleaned_val.startswith("123456789:ABC") and not val.startswith("#"):
+                            return cleaned_val
             except Exception:
                 pass
     return ""
