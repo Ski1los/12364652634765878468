@@ -19,7 +19,8 @@ def test_draw_action_scene_all_actions():
     draw = ImageDraw.Draw(img)
     actions = ["explore", "craft", "campfire", "danger", "survive", "triumph"]
     for act in actions:
-        draw_action_scene(draw, act, 360, 950, 1.0, 720, 1280)
+        draw_action_scene(draw, act, 360, 950, 1.0, 720, 1280, phase=0.0)
+        draw_action_scene(draw, act, 360, 950, 1.0, 720, 1280, phase=0.5)
     assert img.size == (720, 1280)
 
 
@@ -36,8 +37,30 @@ def test_draw_character_all_poses():
             accent="#38bdf8",
             pale="#94a3b8",
             dark="#0f172a",
+            phase=0.5,
         )
     assert img.size == (800, 1000)
+
+
+def test_animated_scene_cards_generation(tmp_path: Path):
+    story = {
+        "title": "Анимация человечков",
+        "hook": "Живая анимация.",
+        "description": "Shorts.",
+        "hashtags": ["#анимация"],
+        "disclosure": "AI.",
+        "scenes": [
+            {"narration": "Человечек идет по лесу.", "on_screen_text": "Идет по лесу", "visual_prompt": "Лес", "action": "explore"},
+            {"narration": "Человечек рубит дерево.", "on_screen_text": "Рубит дерево", "visual_prompt": "Дерево", "action": "craft"},
+        ],
+    }
+    cards = create_scene_cards(story, tmp_path, 360, scene_lengths=[1.0, 1.0], fps=15)
+    assert len(cards) == 2
+    for card in cards:
+        assert card.is_file()
+        mp4 = card.with_suffix(".mp4")
+        assert mp4.is_file()
+        assert mp4.stat().st_size > 1000
 
 
 def test_draw_speech_bubble():

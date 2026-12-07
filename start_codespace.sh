@@ -81,17 +81,20 @@ if [ -n "$CODESPACE_NAME" ]; then
     fi
 fi
 
-# 4. Скачиваем естественный русский голос Piper (Dmitri), если еще не скачан
+# 4. Скачиваем естественный женский русский голос Piper (Irina), если еще не скачан
 VOICE_DIR="./data/voices"
 mkdir -p "$VOICE_DIR"
-if [ ! -f "$VOICE_DIR/ru_RU-dmitri-medium.onnx" ]; then
-    echo "Загрузка естественного русского голоса Piper (Dmitri)..."
-    curl -L "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx" -o "$VOICE_DIR/ru_RU-dmitri-medium.onnx" --silent --show-error
-    curl -L "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium.onnx.json" -o "$VOICE_DIR/ru_RU-dmitri-medium.onnx.json" --silent --show-error
+if [ ! -f "$VOICE_DIR/ru_RU-irina-medium.onnx" ]; then
+    echo "Загрузка приятного женского русского голоса Piper (Irina)..."
+    curl -L "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx" -o "$VOICE_DIR/ru_RU-irina-medium.onnx" --silent --show-error || true
+    curl -L "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/ru/ru_RU/irina/medium/ru_RU-irina-medium.onnx.json" -o "$VOICE_DIR/ru_RU-irina-medium.onnx.json" --silent --show-error || true
     if ! grep -q "^PIPER_VOICE_MODEL=" .env; then
-        echo "PIPER_VOICE_MODEL=/data/voices/ru_RU-dmitri-medium.onnx" >> .env
+        echo "PIPER_VOICE_MODEL=/data/voices/ru_RU-irina-medium.onnx" >> .env
     fi
-    echo "Голос успешно скачан!"
+    if ! grep -q "^VOICE_NAME=" .env; then
+        echo "VOICE_NAME=ru-RU-SvetlanaNeural" >> .env
+    fi
+    echo "Голос успешно настроен!"
 fi
 
 # 5. Каталог для живых B-Roll видеофонов
